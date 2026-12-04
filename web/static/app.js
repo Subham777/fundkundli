@@ -473,10 +473,127 @@
   // "/" focuses the search box, as on most modern sites.
   addEventListener("keydown", (e) => {
     const input = $(".js-search input");
-    if (e.key === "/" && input && document.activeElement?.tagName !== "INPUT") { e.preventDefault(); input.focus(); }
+    if (e.key === "/" && input && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) { e.preventDefault(); input.focus(); }
   });
 
+  // ------------------------------------------------------------------ Kundli AI chat
+  // Talks to the assistant Worker (agent/) when the build sets PAGE.agent. The chat lives in sessionStorage only.
+  const CHAT_KEY = "fk-chat";
+  const SUGGEST = {
+    fund: ["Explain this fund's returns", "Direct vs regular for this fund?", "₹10,000 SIP for 5 years here?"],
+    any: ["Best 5-year small cap returns?", "What is XIRR?", "SIP or lump sum: which did better?"],
+  };
+
+  /** Tiny, safe markdown: escape everything, then allow **bold**, [links](https://...|/path), lists, paragraphs. */
+  function renderMd(text) {
+    const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    const inline = (s) => esc(s)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)"]+|\/[^\s)"]*)\)/g, (m, label, href) => {
+        const local = href.startsWith("/") || href.startsWith(location.origin);
+        return `<a href="${href}"${local ? "" : ' target="_blank" rel="noopener nofollow"'}>${label}</a>`;
+      });
+    const out = [];
+    let list = null;
+    for (const line of text.split("\n")) {
+      const item = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
+      if (item) { (list ??= []).push(`<li>${inline(item[1])}</li>`); continue; }
+      if (list) { out.push(`<ul>${list.join("")}</ul>`); list = null; }
+      if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+    }
+    if (list) out.push(`<ul>${list.join("")}</ul>`);
+    return out.join("");
+  }
+
+  function initChat() {
+    let history = [];
+    try { history = JSON.parse(sessionStorage.getItem(CHAT_KEY) || "[]"); } catch { history = []; }
+    const context = PAGE.page === "fund" ? { code: PAGE.code, name: PAGE.name } : null;
+    const save = () => sessionStorage.setItem(CHAT_KEY, JSON.stringify(history));
+
+    const log = h("div", { class: "chat-log", "aria-live": "polite" });
+    const input = h("textarea", { class: "form-control", rows: "1", maxlength: "1500", placeholder: "Ask about any mutual fund…", "aria-label": "Message" });
+    const send = h("button", { class: "btn btn-grad", type: "submit", "aria-label": "Send" }, "↑");
+    const chips = h("div", { class: "chat-chips" });
+    const form = h("form", { class: "chat-form" }, input, send);
+    const reset = h("button", { class: "chat-x", type: "button", title: "New chat", "aria-label": "New chat" }, "↺");
+    const close = h("button", { class: "chat-x", type: "button", title: "Close", "aria-label": "Close chat" }, "×");
+    const panel = h("section", { class: "chat-panel", role: "dialog", "aria-label": "Kundli AI", hidden: true },
+      h("header", {}, h("div", {}, h("strong", {}, "Kundli AI"), h("span", { class: "chat-beta" }, "beta")), h("div", {}, reset, close)),
+      log, chips, form,
+      h("p", { class: "chat-note" }, "AI answers from AMFI data. Can be wrong; not investment advice."));
+    const fab = h("button", { class: "chat-fab", type: "button", "aria-label": "Ask Kundli AI" }, h("span", {}, "✦"), " Ask AI");
+    document.body.append(fab, panel);
+
+    const bubble = (role, text) => {
+      const el = h("div", { class: `msg msg-${role}` });
+      if (role === "assistant") el.innerHTML = renderMd(text); else el.textContent = text;
+      log.append(el);
+      log.scrollTop = log.scrollHeight;
+      return el;
+    };
+    const drawChips = () => {
+      chips.replaceChildren(...(history.length ? [] : (context ? SUGGEST.fund : SUGGEST.any).map((q) =>
+        h("button", { class: "chip", type: "button", onclick: () => ask(q) }, q))));
+    };
+    const draw = () => {
+      log.replaceChildren();
+      bubble("assistant", context
+        ? `Hi! Ask me anything about **${context.name}** or any other mutual fund. I use Fund Kundli's AMFI data.`
+        : "Hi! I can look up any Indian mutual fund's returns, rank funds in a category, run SIP numbers and explain the jargon.");
+      history.forEach((m) => bubble(m.role, m.content));
+      drawChips();
+    };
+
+    let busy = false;
+    async function ask(text) {
+      text = text.trim();
+      if (!text || busy) return;
+      busy = true; send.disabled = true;
+      history.push({ role: "user", content: text });
+      save(); drawChips(); bubble("user", text);
+      input.value = ""; input.style.height = "";
+      const wait = bubble("assistant", "");
+      wait.classList.add("msg-wait");
+      wait.replaceChildren(h("span"), h("span"), h("span"));
+      try {
+        const r = await fetch(PAGE.agent, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history, context }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.reply) throw new Error(j.error || "The assistant is unavailable right now.");
+        history.push({ role: "assistant", content: j.reply });
+        save();
+        wait.classList.remove("msg-wait");
+        wait.innerHTML = renderMd(j.reply);
+      } catch (e) {
+        history.pop(); save();             // let the user retry the same question
+        wait.className = "msg msg-error";
+        wait.textContent = e instanceof TypeError ? "Couldn't reach the assistant. Check your connection." : e.message;
+        input.value = text;
+      } finally {
+        busy = false; send.disabled = false;
+        log.scrollTop = log.scrollHeight;
+        input.focus();
+      }
+    }
+
+    const toggle = (open) => {
+      panel.hidden = !open; fab.hidden = open;
+      if (open) { if (!log.childElementCount) draw(); input.focus(); }
+    };
+    fab.addEventListener("click", () => toggle(true));
+    close.addEventListener("click", () => toggle(false));
+    reset.addEventListener("click", () => { history = []; save(); draw(); input.focus(); });
+    form.addEventListener("submit", (e) => { e.preventDefault(); ask(input.value); });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(input.value); } });
+    input.addEventListener("input", () => { input.style.height = ""; input.style.height = Math.min(input.scrollHeight, 120) + "px"; });
+    panel.addEventListener("keydown", (e) => { if (e.key === "Escape") toggle(false); });
+  }
+
   // ------------------------------------------------------------------ boot
+  if (PAGE.agent) initChat();
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });
   if (PAGE.page === "compare") guard(initCompare)($(".js-compare"));
   else $$(".js-search").forEach((box) => initSearch(box, (f) => { location.href = fundUrl(f); }));

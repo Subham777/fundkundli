@@ -218,8 +218,10 @@ def direct_regular_gap(funds: dict[int, Fund], years: int = 5) -> dict | None:
 # ---------------------------------------------------------------- rendering
 
 class Renderer:
-    def __init__(self, base: str, site_url: str | None, as_of: dt.date, adsense: str | None = None):
+    def __init__(self, base: str, site_url: str | None, as_of: dt.date, adsense: str | None = None,
+                 agent_url: str | None = None):
         self.adsense = adsense
+        self.agent_url = agent_url
         self.base = base if base.endswith("/") else base + "/"
         self.site_url = site_url.rstrip("/") if site_url else None
         self.as_of = as_of
@@ -231,6 +233,8 @@ class Renderer:
     def page(self, path: str, title: str, description: str, body: str, page_type: str, extra: dict | None = None) -> str:
         canonical = f'<link rel="canonical" href="{esc(self.site_url + self.url(path))}">' if self.site_url else ""
         data = {"base": self.base, "page": page_type, "asOf": self.as_of.isoformat(), **(extra or {})}
+        if self.agent_url:
+            data["agent"] = self.agent_url
         out = self.layout
         for key, value in {
             "{{title}}": esc(title),
@@ -264,15 +268,27 @@ visits to this and other websites. You can turn off personalised ads in
 <a href="https://adssettings.google.com" rel="nofollow">Google Ads Settings</a>, and read
 <a href="https://policies.google.com/technologies/ads" rel="nofollow">how Google uses information from sites that
 use its services</a>.</p>"""
+        chat = ""
+        if self.agent_url:
+            chat = """
+<h2>Kundli AI chat</h2>
+<p>If you use the Kundli AI assistant, the messages you type, the chat so far and the fund page you are on are
+sent to our server (a Cloudflare Worker) and from there to Anthropic, which provides the AI model, to produce a
+reply. Your IP address is used briefly to limit how many messages one visitor can send. We do not store chats;
+the conversation is kept only in your browser tab and is cleared when you close it. Anthropic handles the
+messages under its <a href="https://www.anthropic.com/legal/commercial-terms" rel="nofollow">commercial terms</a>
+and does not use them to train its models. Don't type personal details such as your PAN, bank or folio
+numbers into the chat.</p>"""
         body = f"""
 <h1>Privacy policy</h1>
 <p class="muted">Last updated {self.as_of:%d %B %Y}</p>
 <h2>What we collect</h2>
 <p>{SITE_NAME} has no accounts and no sign-up. Searches, calculator inputs and comparisons run entirely in your
-browser; they are never sent to us. The site is served by GitHub Pages, which may keep standard server logs
+browser; they are never sent to us (the optional AI chat is the exception, described below). The site is served by GitHub Pages, which may keep standard server logs
 (such as IP address and browser type) for security, as described in
 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="nofollow">
 GitHub's privacy statement</a>.</p>
+{chat}
 {ads}
 <h2>Data sources</h2>
 <p>Fund data comes from the Association of Mutual Funds in India (AMFI). We do not collect data about your
@@ -578,7 +594,7 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def build(base: str, site_url: str | None, adsense: str | None = None) -> None:
+def build(base: str, site_url: str | None, adsense: str | None = None, agent_url: str | None = None) -> None:
     t0 = time.time()
     schemes = amfi.parse_latest((RAW_DIR / "NAVAll.txt").read_text(encoding="utf-8"))
     funds = select_universe(schemes)
@@ -608,7 +624,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None) -> None:
     write(DIST / "data" / "funds.json", json.dumps({"asOf": as_of.isoformat(), "fields": fields, "funds": rows_out},
                                                     separators=(",", ":")))
 
-    r = Renderer(base, site_url, as_of, adsense)
+    r = Renderer(base, site_url, as_of, adsense, agent_url)
     categories: dict[str, list[Fund]] = defaultdict(list)
     for f in funds.values():
         categories[f.cat_slug].append(f)
@@ -650,10 +666,13 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--base", default="/", help="URL path the site is served under, e.g. /fundkundli/")
     p.add_argument("--site-url", help="public origin, e.g. https://example.com (enables sitemap and canonical links)")
     p.add_argument("--adsense", help="AdSense publisher ID, e.g. ca-pub-1234567890123456 (adds Auto ads and ads.txt)")
+    p.add_argument("--agent-url", help="URL of the deployed assistant Worker (agent/); adds the chat widget")
     args = p.parse_args(argv)
     if args.adsense and not re.fullmatch(r"ca-pub-\d{10,20}", args.adsense):
         p.error("--adsense must look like ca-pub-1234567890123456")
-    build(args.base, args.site_url or None, args.adsense or None)
+    if args.agent_url and not re.fullmatch(r"https://[\w.-]+(/[\w./-]*)?|http://127\.0\.0\.1:\d+/?", args.agent_url):
+        p.error("--agent-url must be an https:// URL")
+    build(args.base, args.site_url or None, args.adsense or None, args.agent_url or None)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,28 @@
+name = "fundkundli-agent"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+SITE_URL = "https://fundkundli.in"
+ALLOWED_ORIGINS = "https://fundkundli.in"
+MODEL = "claude-opus-5-5"
+# ANTHROPIC_API_KEY is a secret: npx wrangler secret put ANTHROPIC_API_KEY
+
+# Per-visitor limit: 6 messages a minute from one IP address.
+[[ratelimits]]
+name = "PER_IP"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 6
+  period = 60
+
+# Site-wide limit: 40 messages a minute in total, a ceiling on spend if the site is hammered.
+[[ratelimits]]
+name = "GLOBAL"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit = 40
+  period = 60

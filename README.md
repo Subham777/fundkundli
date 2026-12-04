@@ -86,6 +86,13 @@ The site is served at `https://<user>.github.io/<repo>/` until you add a domain.
 
 Without `ADSENSE`, the site has no ads and no third-party scripts.
 
+## AI assistant (optional)
+
+`agent/` is a Cloudflare Worker that adds **Kundli AI**, a chat assistant. It uses Claude with tools over the
+site's own data: fund search, returns and ranks, category rankings, and SIP replays. The API key stays on the
+server. Deploy steps, safeguards and costs are in [agent/README.md](agent/README.md). To turn the chat button on,
+set the `AGENT_URL` repository variable.
+
 ## Roadmap
 
 - Portfolio overlap between funds (from fund houses' monthly portfolio disclosures)
