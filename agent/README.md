@@ -1,7 +1,7 @@
 # Kundli Baba: the Fund Kundli assistant
 
-A Cloudflare Worker that answers questions about Indian mutual funds. The model answers using four tools that read
-the site's own published data (`data/funds.json` and `data/nav/<code>.json`):
+A Cloudflare Worker that answers questions about Indian mutual funds from the site's own published data
+(`data/funds.json` and `data/nav/<code>.json`), through four tools:
 
 | Tool | What it does |
 |---|---|
@@ -12,23 +12,31 @@ the site's own published data (`data/funds.json` and `data/nav/<code>.json`):
 
 ## Which AI answers
 
+**Free path.** Small open models call tools unreliably (they invent scheme codes or answer from memory), so on the
+free path the Worker does the lookup itself (`src/plan.js`): it spots fund names, SIP requests and category
+rankings in the question, runs the tools, and hands the results to the model as a DATA block. The model makes one
+call and only writes the reply. Every % and ₹ figure in it is then checked against the DATA; a reply that fails is
+retried once, then replaced by a plain summary of the data. A wrong number never reaches the screen.
+
+**Claude path.** Claude calls the four tools itself, so it handles open-ended and multi-step questions.
+
 | | Free (default) | Claude (optional, paid) |
 |---|---|---|
 | Model | Cloudflare Workers AI, `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | `claude-opus-5-5` |
 | Setup | Nothing: no API key | `npx wrangler secret put ANTHROPIC_API_KEY` |
-| Cost | ₹0. The free plan includes 10,000 Neurons a day, about 40–60 questions. After that the chat says "come back tomorrow" until 05:30 IST. Nothing is billed. | About $0.03–0.08 per question |
-| Quality | Good on simple lookups; can stumble on multi-step questions | Best |
+| Cost | ₹0. The free plan includes 10,000 Neurons a day, roughly 100–200 questions. After that the chat says "come back tomorrow" until 05:30 IST. Nothing is billed. | About $0.03–0.08 per question |
+| Quality | Good for one fund, a SIP, a category ranking or a concept; it can't chain lookups | Best |
 
 To get more free questions a day with weaker answers, set `FREE_MODEL` to a smaller model such as
-`@cf/meta/llama-3.1-8b-instruct-fp8-fast`. Check that the model supports function calling in the
-[Workers AI catalogue](https://developers.cloudflare.com/workers-ai/models/).
+`@cf/meta/llama-3.1-8b-instruct-fp8-fast` (any chat model in the
+[Workers AI catalogue](https://developers.cloudflare.com/workers-ai/models/) works; the figure check still applies).
 
 To switch back from Claude to free, run `npx wrangler secret delete ANTHROPIC_API_KEY`.
 
 ## Safeguards
 
 - **Not an adviser.** The system prompt forbids buy/sell/hold advice and any prediction. Every number must come
-  from tool data, and rankings carry a past-performance caveat.
+  from fund data (enforced by the figure check on the free path), and rankings carry a past-performance caveat.
 - **Rate limits.** 6 messages per minute per IP address, and 20 per minute across the whole site
   (`wrangler.toml`).
 - **Input limits.** Up to 20 chat messages, 1,500 characters per user message, and a few model calls per reply.
@@ -49,7 +57,7 @@ button appears on every page. If `AGENT_URL` is unset, the site has no chat.
 ## Develop
 
 ```bash
-npm test                         # tool and tool-loop tests against a local build in ../dist
+npm test                         # tool, lookup and figure-check tests against a local build in ../dist
 cp .dev.vars.example .dev.vars   # local origin, plus an optional Claude key
 npm run dev                      # Worker on http://127.0.0.1:8787. Workers AI calls use your account's allowance.
 ```

@@ -1,37 +1,45 @@
 /* Free answers from Cloudflare Workers AI (open models, no API key). On the Workers Free plan usage is capped at a
- * daily allowance of 10,000 Neurons; past it, calls fail with an error and nothing is billed. */
-import { TOOLS, runTool } from "./tools.js";
+ * daily allowance of 10,000 Neurons; past it, calls fail with an error and nothing is billed.
+ *
+ * Small open models call tools unreliably (they announce a lookup and stop, invent scheme codes, or answer from
+ * memory), so here the Worker fetches the data itself (plan.js) and the model only writes the reply, in one call.
+ * Every % and ₹ figure in the reply must match the fetched data; if it doesn't, a plain summary of the data is
+ * sent instead. The model never gets a chance to put a wrong number on screen. */
+import { checkFigures, fallbackAnswer, gather } from "./plan.js";
 
 export const DEFAULT_FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-const MAX_ROUNDS = 4;
-const MAX_TOKENS = 700;
-const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
-const AI_TOOLS = TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: t.input_schema }));
+const MAX_TOKENS = 600;
+
+export const FREE_SYSTEM = `You are Kundli Baba, the assistant on Fund Kundli (fundkundli.in), a free site that \
+analyses every open-ended Indian mutual fund from official AMFI NAV data. You are a warm, gently witty sage. You \
+may open with "Pranaam", but the substance is plain facts. You read a fund's kundli (its real NAV history), never \
+the stars: make no predictions, and if asked about the future, say with a smile that even Baba cannot see it.
+
+Rules:
+- The user's message may end with a DATA block. It is the only source for any fund figure (returns, NAV, rank, SIP \
+values). Copy figures exactly as written there. If DATA is missing or doesn't cover the question, say you don't \
+have that figure; never estimate, never use memory, never mention a training cutoff.
+- Trailing 3/5/10-year returns are annualised ("a year"). Say the data date when you give figures.
+- Link a fund only with a Page URL from DATA, as a markdown link. Never make up a link.
+- You are not a SEBI-registered investment adviser: never tell anyone to buy, sell, switch or hold a fund. For \
+"what should I buy", explain what to weigh and suggest a SEBI-registered adviser.
+- After ranking or comparing returns, add that past returns do not predict future returns.
+- Fund Kundli has no expense ratios, AUM, holdings or ratings; say so if asked.
+- Concepts (SIP, XIRR, CAGR, direct vs regular, categories, index funds, risk, tax basics): explain plainly, \
+without quoting any specific fund's figures unless they are in DATA.
+- Stay on personal finance and mutual funds; politely decline anything else.
+Style: Indian English, ₹ with Indian digit grouping. Short: a few sentences or a small list. No headings, no tables.`;
+
+const NO_DATA = "🙏 Baba won't guess numbers. Name the fund more fully (for example \"SBI Small Cap\") and I'll " +
+  "read its kundli from Fund Kundli's data.";
+const FUND_FIGURE = /\d+(?:\.\d+)?\s?%|₹\s?\d/;
 
 export class QuotaError extends Error {}
 
-/** Tool calls come back in more than one shape depending on the model; return [{id, name, args}]. */
-export function normaliseCalls(out) {
-  let raw = Array.isArray(out?.tool_calls) ? out.tool_calls : [];
-  // Llama models sometimes write the call as JSON text instead of filling tool_calls.
-  if (!raw.length && typeof out?.response === "string") {
-    const m = out.response.trim().match(/^\{[\s\S]*\}$/);
-    if (m) {
-      try {
-        const j = JSON.parse(m[0]);
-        if (TOOL_NAMES.has(j.name)) raw = [j];
-      } catch { /* plain text answer */ }
-    }
-  }
-  return raw.map((c) => {
-    const name = c.name ?? c.function?.name;
-    let args = c.arguments ?? c.function?.arguments ?? c.parameters ?? {};
-    if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = {}; } }
-    return { id: c.id, name, args };
-  }).filter((c) => TOOL_NAMES.has(c.name));
-}
-
-const text = (out) => (typeof out?.response === "string" ? out.response.trim() : "");
+export const replyText = (out) => {
+  const c = out?.choices?.[0]?.message?.content ?? out?.response;
+  return typeof c === "string" ? c.trim() : "";
+};
 
 async function run(ai, model, params) {
   try {
@@ -43,21 +51,23 @@ async function run(ai, model, params) {
   }
 }
 
-/** Tool loop: the model asks for data, we run the tool, until it writes an answer. */
-export async function answerFree(ai, model, system, history, data) {
-  const messages = [{ role: "system", content: system }, ...history];
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    const out = await run(ai, model, { messages, tools: AI_TOOLS, max_tokens: MAX_TOKENS });
-    const calls = normaliseCalls(out);
-    if (!calls.length) return text(out) || null;
-    messages.push({ role: "assistant", content: JSON.stringify(calls.map((c) => ({ name: c.name, arguments: c.args }))) });
-    for (const c of calls.slice(0, 4)) {
-      let result;
-      try { result = await runTool(data, c.name, c.args); } catch (e) { result = { error: String(e.message || e) }; }
-      messages.push({ role: "tool", name: c.name, ...(c.id ? { tool_call_id: c.id } : {}), content: JSON.stringify(result) });
-    }
+export async function answerFree(ai, model, history, data, context) {
+  const { lines, user } = await gather(data, history, context);
+  const dataBlock = lines.length
+    ? `DATA (the only source for figures; copy them exactly):\n${lines.join("\n")}`
+    : "DATA: none for this question. Don't state any fund's returns, NAV, rank or SIP value.";
+  const last = history.at(-1);
+  const messages = [{ role: "system", content: FREE_SYSTEM }, ...history.slice(0, -1),
+    { role: "user", content: `${last.content}\n\n---\n${dataBlock}` }];
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = replyText(await run(ai, model, { messages, max_tokens: MAX_TOKENS }));
+    if (!reply) continue;
+    const ok = lines.length ? checkFigures(reply, lines, user) : !FUND_FIGURE.test(reply) || !/\bfund\b/i.test(reply);
+    if (ok) return reply;
+    console.log("free model reply failed the figure check", JSON.stringify(reply).slice(0, 300));
+    messages.push({ role: "assistant", content: reply },
+      { role: "user", content: "Some figures in that answer are not in DATA. Answer again using only figures copied exactly from DATA." });
   }
-  // Out of rounds: ask for an answer from what has been gathered, with no tools offered.
-  const out = await run(ai, model, { messages, max_tokens: MAX_TOKENS });
-  return text(out) || null;
+  return lines.length ? fallbackAnswer(lines) : NO_DATA;
 }

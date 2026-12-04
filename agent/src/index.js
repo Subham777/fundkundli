@@ -2,8 +2,9 @@
  * data. The browser sends plain-text chat history; this returns one reply.
  *
  * Two ways to answer:
- *   - Free (default): Cloudflare Workers AI, an open model, no API key. Free plan: about 40-60 questions a day,
- *     then it says "come back tomorrow"; nothing is ever billed.
+ *   - Free (default): Cloudflare Workers AI, an open model, no API key. The Worker looks up the data and the
+ *     model writes the reply (free.js). Free plan: roughly 100 questions a day, then "come back tomorrow";
+ *     nothing is ever billed.
  *   - Claude: set the ANTHROPIC_API_KEY secret and it is used instead (paid per question).
  *
  * Bindings (wrangler.toml / dashboard):
@@ -48,6 +49,8 @@ SEBI-registered adviser for personal advice.
 - The data has no expense ratios, AUM, holdings or ratings. If asked, say Fund Kundli doesn't have them and \
 point to the fund house or AMFI.
 - Stay on personal finance and mutual funds. Politely decline anything else.
+- Never mention a training or knowledge cutoff. Fund Kundli's data is updated daily; the tools return its date.
+- Only link URLs that a tool returned. Never make up a link.
 
 Style: Indian English, rupees as ₹ with Indian digit grouping (₹1,23,456). Short answers: a few sentences or a \
 small list, no headings. Use **bold** sparingly. No tables.`;
@@ -87,12 +90,13 @@ export default {
 
     // Page context goes into the first user message, the same way on every request of this chat,
     // so the history stays append-only and cacheable.
+    const context = Number.isInteger(body?.context?.code) ? { code: body.context.code } : null;
     const ctxNote = pageContext(body?.context);
-    if (ctxNote) messages[0] = { role: "user", content: `${ctxNote}\n\n${messages[0].content}` };
+    if (ctxNote && env.ANTHROPIC_API_KEY) messages[0] = { role: "user", content: `${ctxNote}\n\n${messages[0].content}` };
 
     data ??= new FundData(env.SITE_URL);
     try {
-      const reply = await answer(env, messages);
+      const reply = await answer(env, messages, context);
       return json({ reply });
     } catch (e) {
       console.error("agent error", e?.status, e?.message);
@@ -124,13 +128,13 @@ function pageContext(c) {
   if (!c || typeof c !== "object") return "";
   const code = Number.isInteger(c.code) ? c.code : null;
   const name = typeof c.name === "string" ? c.name.slice(0, 120).replace(/[\r\n[\]]/g, " ") : "";
-  return code ? `[Context: the user is on the Fund Kundli page for "${name}", scheme code ${code}.]` : "";
+  return code ? `[Context: the user is on the Fund Kundli page for "${name}" (scheme code ${code}); "this fund" means it.]` : "";
 }
 
-async function answer(env, history) {
+async function answer(env, history, context) {
   if (!env.ANTHROPIC_API_KEY) {
     if (!env.AI) throw new Error("no AI binding and no ANTHROPIC_API_KEY");
-    const reply = await answerFree(env.AI, env.FREE_MODEL || DEFAULT_FREE_MODEL, SYSTEM, history, data);
+    const reply = await answerFree(env.AI, env.FREE_MODEL || DEFAULT_FREE_MODEL, history, data, context);
     return reply || "Sorry, I couldn't finish that answer. Please try asking it a different way.";
   }
   return answerClaude(env, history);

@@ -24,7 +24,7 @@ test("search, get_fund, top_funds, sip_calculator", { skip }, async () => {
   assert.match(f.name, /Parag Parikh Flexi Cap/i);
   assert.equal(f.plan, "Direct");
 
-  const g = await runTool(data, "get_fund", { code: f.code });
+  const g = await runTool(data, "get_fund", { fund: "parag parikh flexi cap direct" });
   assert.equal(g.code, f.code);
   assert.ok(g.twin && g.twin.plan === "Regular");
   assert.ok(g.rankInCategory["5y"].rank >= 1);
@@ -36,9 +36,12 @@ test("search, get_fund, top_funds, sip_calculator", { skip }, async () => {
   assert.equal(top.top.length, 5);
   assert.ok(top.top[0].r3 >= top.top[4].r3);
 
-  const sip = await runTool(data, "sip_calculator", { code: f.code, amount: 10000, start: "2020-01" });
+  const sip = await runTool(data, "sip_calculator", { fund: String(f.code), amount: 10000, start: "2020-01" });
   assert.ok(sip.invested > 0 && sip.value > 0 && sip.xirr > 0);
   console.log(JSON.stringify(sip));
-  await assert.rejects(runTool(data, "get_fund", { code: 1 }), /no scheme/);
+  await assert.rejects(runTool(data, "get_fund", { fund: "1" }), /no fund matches/);
+  const reg = await runTool(data, "get_fund", { fund: "Parag Parikh Flexi Cap Fund Regular Growth" });
+  assert.equal(reg.plan, "Regular");
+  assert.match((await runTool(data, "get_fund", { fund: "SBI Small Cap Fund" })).name, /^SBI Small Cap Fund - Direct/);
   await assert.rejects(runTool(data, "top_funds", { category: "zzz" }), /unknown category/);
 });

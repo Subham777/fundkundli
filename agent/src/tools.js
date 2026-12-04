@@ -9,7 +9,7 @@ const FUNDS_TTL = 30 * 60 * 1000;
 export class FundData {
   constructor(siteUrl, fetcher = fetch) {
     this.site = siteUrl.replace(/\/$/, "");
-    this.fetch = fetcher;
+    this.fetch = (url) => fetcher(url);   // call fetch unbound: Workers throws "Illegal invocation" otherwise
     this.funds = null;
     this.loadedAt = 0;
     this.nav = new Map();
@@ -112,8 +112,8 @@ export const TOOLS = [
     name: "search_funds",
     description:
       "Find mutual fund schemes by name, fund house or category words, e.g. 'parag parikh flexi', " +
-      "'hdfc small cap', 'nifty 50 index'. Returns scheme codes plus trailing returns (annualised, as decimals: " +
-      "0.123 = 12.3% a year). Call this first whenever the user names a fund, to get its code.",
+      "'hdfc small cap', 'nifty 50 index'. Returns matching schemes with trailing returns (annualised, as " +
+      "decimals: 0.123 = 12.3% a year). Use it when the user is unsure which fund they mean.",
     input_schema: {
       type: "object",
       properties: {
@@ -126,13 +126,13 @@ export const TOOLS = [
   {
     name: "get_fund",
     description:
-      "Full facts for one scheme by its AMFI scheme code: category, plan (Direct/Regular), latest NAV, trailing " +
-      "1/3/5/10-year returns (annualised decimals), its rank in its category for each period, the returns of its " +
-      "Direct/Regular twin, and its page URL on Fund Kundli.",
+      "Full facts for one scheme: category, plan (Direct/Regular), latest NAV, trailing 1/3/5/10-year returns " +
+      "(annualised decimals), its rank in its category for each period, the returns of its Direct/Regular twin, " +
+      "and its page URL on Fund Kundli. Pass the fund's name as the user wrote it; the best match is used.",
     input_schema: {
       type: "object",
-      properties: { code: { type: "integer", description: "AMFI scheme code, from search_funds." } },
-      required: ["code"],
+      properties: { fund: { type: "string", description: "Fund name, e.g. 'Parag Parikh Flexi Cap Direct', or a scheme code from a tool result." } },
+      required: ["fund"],
     },
   },
   {
@@ -160,12 +160,12 @@ export const TOOLS = [
     input_schema: {
       type: "object",
       properties: {
-        code: { type: "integer", description: "AMFI scheme code." },
+        fund: { type: "string", description: "Fund name as the user wrote it, or a scheme code from a tool result." },
         amount: { type: "number", description: "Rupees per month (or the one-time amount if lump_sum)." },
         start: { type: "string", description: "Start month as YYYY-MM. Default: 5 years before the latest NAV." },
         lump_sum: { type: "boolean", description: "Invest the amount once at the start instead of monthly." },
       },
-      required: ["code", "amount"],
+      required: ["fund", "amount"],
     },
   },
 ];
@@ -197,6 +197,17 @@ function rankIn(list, f, key) {
   return { rank: 1 + peers.filter((g) => g[key] > f[key]).length, of: peers.length };
 }
 
+/** A fund from a name (best search match, Direct plan preferred unless "regular" is asked for) or a scheme code. */
+function resolveFund(db, ref) {
+  const raw = String(ref ?? "").trim();
+  if (/^\d+$/.test(raw)) return db.byCode.get(Number(raw)) ?? null;
+  if (!raw) return null;
+  const words = raw.toLowerCase().replace(/[^a-z0-9& ]+/g, " ").replace(/\b(fund|growth|plan|option|scheme)\b/g, " ");
+  const hits = search(db.list, words, 20);
+  const wantRegular = /\bregular\b/.test(words);
+  return hits.find((f) => (wantRegular ? f.plan === "Regular" : f.plan !== "Regular")) ?? hits[0] ?? null;
+}
+
 /** Runs one tool call. Returns a JSON-serialisable result; throws Error with a message for bad input. */
 export async function runTool(data, name, input) {
   const db = await data.load();
@@ -208,8 +219,8 @@ export async function runTool(data, name, input) {
       return { dataAsOf: db.asOf, results: hits.map(brief), note: hits.length ? undefined : "No match. Try fewer or different words." };
     }
     case "get_fund": {
-      const f = db.byCode.get(Number(input.code));
-      if (!f) throw new Error(`no scheme with code ${input.code}; use search_funds to find the code`);
+      const f = resolveFund(db, input.fund ?? input.code);
+      if (!f) throw new Error(`no fund matches '${input.fund ?? input.code}'; try search_funds with fewer words`);
       const twin = f.pair ? db.byCode.get(f.pair) : null;
       const ranks = Object.fromEntries(Object.entries(PERIODS).map(([p, k]) => [p, rankIn(db.list, f, k)]));
       return {
@@ -240,8 +251,8 @@ export async function runTool(data, name, input) {
       };
     }
     case "sip_calculator": {
-      const f = db.byCode.get(Number(input.code));
-      if (!f) throw new Error(`no scheme with code ${input.code}`);
+      const f = resolveFund(db, input.fund ?? input.code);
+      if (!f) throw new Error(`no fund matches '${input.fund ?? input.code}'; try search_funds with fewer words`);
       const amount = Number(input.amount);
       if (!(amount >= 100 && amount <= 1e9)) throw new Error("amount must be between 100 and 1,000,000,000 rupees");
       const s = await data.series(f.code);
