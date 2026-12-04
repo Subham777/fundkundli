@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import html
 import json
 import re
 import shutil
@@ -27,6 +26,7 @@ import duckdb
 
 from pipeline import amfi
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
+from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,10 +57,6 @@ class Fund:
     @property
     def name(self) -> str:
         return amfi.display_name(self.s)
-
-
-def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
 # ---------------------------------------------------------------- universe and pairs
@@ -220,38 +216,6 @@ def direct_regular_gap(funds: dict[int, Fund], years: int = 5) -> dict | None:
 
 
 # ---------------------------------------------------------------- rendering
-
-def pct(x: float | None, signed: bool = False, digits: int = 1) -> str:
-    if x is None:
-        return "–"
-    return f"{x * 100:+.{digits}f}%" if signed else f"{x * 100:.{digits}f}%"
-
-
-def tone(x: float | None) -> str:
-    """CSS class for a return: green up, red down."""
-    if x is None:
-        return ""
-    return "up" if x > 0 else "down" if x < 0 else ""
-
-
-def inr(x: float | None) -> str:
-    """Indian digit grouping: 12,34,567."""
-    if x is None:
-        return "–"
-    n = str(round(x))
-    head, tail = n[:-3], n[-3:]
-    groups = []
-    while len(head) > 2:
-        groups.insert(0, head[-2:])
-        head = head[:-2]
-    if head:
-        groups.insert(0, head)
-    return "₹" + ",".join(groups + [tail]) if groups else "₹" + tail
-
-
-def esc(x) -> str:
-    return html.escape(str(x), quote=True)
-
 
 class Renderer:
     def __init__(self, base: str, site_url: str | None, as_of: dt.date, adsense: str | None = None):
@@ -452,7 +416,8 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         desc = f"All {len(shown)} {first.category} funds in India ranked by 1, 3, 5 and 10-year returns, from AMFI data."
         return self.page(f"category/{slug}/", title, desc, body, "category")
 
-    def home(self, categories: dict[str, list[Fund]], gap: dict | None, funds: dict[int, Fund]) -> str:
+    def home(self, categories: dict[str, list[Fund]], gap: dict | None, funds: dict[int, Fund],
+             guides: list | None = None) -> str:
         n_funds = len(funds)
         by_asset: dict[str, list[tuple[str, list[Fund]]]] = defaultdict(list)
         for slug, members in categories.items():
@@ -499,6 +464,17 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <div class="col-lg-4 gap-visual" aria-hidden="true"><div class="ring"><span class="mono">{gap_value}</span><small>per year</small></div></div>
  </div>
 </section>"""
+        guides_html = ""
+        if guides:
+            cards = "".join(f"<div class='col-md-6 col-lg-4'><a class='card feature h-100' "
+                            f"href='{self.url(f'guides/{g.slug}/')}'><div class='eyebrow mb-2'>Guide</div>"
+                            f"<h3>{esc(g.title)}</h3><p class='muted'>{esc(g.summary)}</p></a></div>"
+                            for g in guides[:3])
+            guides_html = f"""
+<section>
+  <div class="section-head"><h2>Learn from the data</h2><a class="link-arrow" href="{self.url('guides/')}">All guides</a></div>
+  <div class="row g-3 mt-1">{cards}</div>
+</section>"""
         icon = {
             "sip": '<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg>',
             "cost": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h8M8 13h8M12 9c2 0 3 1 3 2s-1 2-3 2l3 4"/></svg>',
@@ -529,6 +505,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
     <p class="muted">Up to four funds on one chart and one table, from the same start date.</p></a></div>
 </section>
 {gap_html}
+{guides_html}
 <section>
   <div class="section-head"><h2>Category leaders</h2><span class="muted small">Best 5-year return, direct plans</span></div>
   <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3 mt-1 leaders">{''.join(leaders)}</div>
@@ -537,8 +514,51 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <div class="section-head"><h2>Browse every category</h2></div>
   <div class="row g-3 cats">{''.join(blocks)}</div>
 </section>"""
+        site_schema = json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE_NAME,
+                                  "alternateName": "fundkundli.in",
+                                  "url": (self.site_url or "") + self.url("")}).replace("</", "<\\/")
+        body += f'\n<script type="application/ld+json">{site_schema}</script>'
         return self.page("", f"{SITE_NAME}: returns, SIP calculator and direct vs regular for every Indian mutual fund",
                          f"Free analysis of {n_funds:,} Indian mutual funds from official AMFI NAV data.", body, "home")
+
+    def guide_page(self, g, guides: list) -> str:
+        others = "".join(f"<div class='col-md-6'><a class='card feature h-100' href='{self.url(f'guides/{o.slug}/')}'>"
+                         f"<h3>{esc(o.title)}</h3><p class='muted'>{esc(o.summary)}</p></a></div>"
+                         for o in guides if o.slug != g.slug)
+        schema = json.dumps({
+            "@context": "https://schema.org", "@type": "Article", "headline": g.title, "description": g.description,
+            "dateModified": self.as_of.isoformat(), "author": {"@type": "Organization", "name": SITE_NAME},
+            "publisher": {"@type": "Organization", "name": SITE_NAME}}).replace("</", "<\\/")
+        body = f"""
+<nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span><a href="{self.url('guides/')}">Guides</a></nav>
+<article class="prose">
+  <header class="page-head">
+    <div class="chips">{self.chip("Guide")}{self.chip(f"Data updated {self.as_of:%d %b %Y}")}</div>
+    <h1>{esc(g.title)}</h1>
+    <p class="lead">{esc(g.summary)}</p>
+  </header>
+  {g.body}
+  <p class="note">All figures are calculated from official AMFI NAV data and refresh every night. Past returns do not
+  predict future returns. This is general information, not investment advice.</p>
+</article>
+<section><div class="section-head"><h2>More guides</h2></div><div class="row g-3">{others}</div></section>
+<script type="application/ld+json">{schema}</script>"""
+        return self.page(f"guides/{g.slug}/", f"{g.title} | {SITE_NAME}", g.description, body, "guide")
+
+    def guides_index(self, guides: list) -> str:
+        cards = "".join(f"<div class='col-md-6'><a class='card feature h-100' href='{self.url(f'guides/{g.slug}/')}'>"
+                        f"<div class='eyebrow mb-2'>Guide</div><h3>{esc(g.title)}</h3>"
+                        f"<p class='muted'>{esc(g.summary)}</p></a></div>" for g in guides)
+        body = f"""
+<header class="page-head">
+  <h1>Mutual fund <span class="grad">guides</span></h1>
+  <p class="lead">Plain-English answers to the questions every investor asks, with every number calculated from
+  official AMFI data and refreshed nightly.</p>
+</header>
+<div class="row g-3 mt-2">{cards}</div>"""
+        return self.page("guides/", f"Mutual fund guides | {SITE_NAME}",
+                         "Data-driven guides to Indian mutual funds: direct vs regular, SIP vs lump sum, index vs "
+                         "active funds, XIRR and fund categories.", body, "guides")
 
     def compare(self) -> str:
         body = """
@@ -595,7 +615,13 @@ def build(base: str, site_url: str | None, adsense: str | None = None) -> None:
         write(DIST / "fund" / f.slug / "index.html", r.fund_page(f, funds))
     for slug, members in categories.items():
         write(DIST / "category" / slug / "index.html", r.category_page(slug, members))
-    write(DIST / "index.html", r.home(categories, gap, funds))
+    from pipeline.guides import build_guides
+    guides = build_guides(funds, as_of, r.url, parquet)
+    for g in guides:
+        write(DIST / "guides" / g.slug / "index.html", r.guide_page(g, guides))
+    write(DIST / "guides" / "index.html", r.guides_index(guides))
+    print(f"guides: {len(guides)} written")
+    write(DIST / "index.html", r.home(categories, gap, funds, guides))
     write(DIST / "compare" / "index.html", r.compare())
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))
@@ -605,7 +631,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None) -> None:
     write(DIST / "404.html", r.page("404.html", "Page not found", "", "<h1>Page not found</h1><p><a href='"
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
-        urls = [r.url(""), r.url("about/"), r.url("privacy/")] + [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]
+        urls = [r.url(""), r.url("guides/"), r.url("about/"), r.url("privacy/")] + [r.url(f"guides/{g.slug}/") for g in guides] + [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]
         write(DIST / "sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n'
               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
               + "".join(f"<url><loc>{esc(r.site_url + u)}</loc><lastmod>{as_of}</lastmod></url>" for u in urls)

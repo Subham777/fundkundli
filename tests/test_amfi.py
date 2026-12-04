@@ -73,6 +73,7 @@ def test_encode_series_roundtrip():
 
 def test_helpers():
     assert inr(12345678) == "₹1,23,45,678" and inr(999) == "₹999" and inr(100000) == "₹1,00,000"
+    assert inr(-148158) == "-₹1,48,158" and inr(-0.4) == "₹0"
     assert slugify("Axis ELSS Tax Saver Fund - Direct Growth") == "axis-elss-tax-saver-fund-direct-growth"
     assert Fund  # imported for type use in other tests
 

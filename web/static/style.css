@@ -262,7 +262,16 @@ td .sub { font-size: .78rem; color: var(--muted); margin-top: 2px; }
 .js-compare .chip { font-size: .88rem; padding: 6px 8px 6px 14px; }
 .js-compare .chip a { color: var(--text); }
 
-/* ---------------------------------------------------------- prose pages */
+/* ---------------------------------------------------------- prose pages and guides */
+.prose { max-width: 800px; }
+.prose > p, .prose li { color: #c3cbdb; font-size: 1.04rem; line-height: 1.75; }
+.prose h2 { font-size: 1.45rem; margin: 2em 0 .6em; }
+.prose h3 { font-size: 1.1rem; margin: 1.6em 0 .4em; }
+.prose ul { padding-left: 1.2em; margin-bottom: 1.2em; }
+.prose li { margin-bottom: .45em; }
+.prose strong { color: var(--text); }
+.prose .table-wrap { max-height: none; }
+.feature h3 { margin-top: 2px; }
 main > h1 + p, main > h2 { max-width: 720px; }
 main > h2 { margin-top: 1.6em; }
 main > p, main > ul { max-width: 720px; color: #c3cbdb; }
