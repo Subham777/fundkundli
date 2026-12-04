@@ -1,0 +1,83 @@
+name: Daily update
+
+# AMFI publishes the day's NAVs by about 11 pm IST. Run after midnight IST, then deploy to GitHub Pages.
+on:
+  schedule:
+    - cron: "30 19 * * *"   # 01:00 IST
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # to save the NAV history as a release asset
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+      - name: Restore saved NAV history
+        run: |
+          mkdir -p data
+          gh release download nav-history --pattern nav.parquet --dir data || echo "No saved history yet: full backfill"
+
+      - name: Download NAVs
+        run: |
+          python -m pipeline.fetch latest
+          if [ -f data/nav.parquet ]; then
+            # Re-read the last 30 days so late corrections from AMFI are picked up.
+            python -m pipeline.fetch history --since "$(date -u -d '30 days ago' +%F)"
+          else
+            python -m pipeline.fetch history --since 2013-01-01
+          fi
+
+      # Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+      #   SITE_URL  your custom domain, e.g. https://example.in  (site then served at "/")
+      #   ADSENSE   your AdSense publisher ID, e.g. ca-pub-1234567890123456
+      - name: Build site
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          ADSENSE: ${{ vars.ADSENSE }}
+        run: |
+          if [ -n "$SITE_URL" ]; then
+            BASE="/"
+          else
+            BASE="/${{ github.event.repository.name }}/"
+            SITE_URL="https://${{ github.repository_owner }}.github.io"
+          fi
+          python -m pipeline.build --base "$BASE" --site-url "$SITE_URL" ${ADSENSE:+--adsense "$ADSENSE"}
+
+      - name: Save NAV history
+        run: |
+          gh release view nav-history >/dev/null 2>&1 || \
+            gh release create nav-history --title "NAV history" --notes "Cleaned NAV history used by the daily build. Updated automatically." --latest=false
+          gh release upload nav-history data/nav.parquet --clobber
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

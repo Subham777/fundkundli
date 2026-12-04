@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:type" content="website">
+{{canonical}}
+<link rel="icon" href="{{base}}static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{base}}static/style.css">
+<script defer src="{{base}}static/app.js"></script>
+{{head_extra}}
+</head>
+<body data-page="{{page_data}}">
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="{{base}}"><img src="{{base}}static/icon.svg" alt="" width="24" height="24"> {{site_name}}</a>
+    <nav><a href="{{base}}compare/">Compare</a></nav>
+  </div>
+</header>
+<main class="wrap">
+{{body}}
+</main>
+<footer class="wrap foot">
+  <p>NAV data from AMFI (amfiindia.com), updated {{as_of}}. {{site_name}} is an independent project, not affiliated
+  with AMFI or any fund house.</p>
+  <p><a href="{{base}}about/">About</a> · <a href="{{base}}privacy/">Privacy</a></p>
+  <p>For information only, not investment advice. Past returns do not guarantee future returns. Mutual fund
+  investments are subject to market risks; read all scheme documents carefully.</p>
+</footer>
+</body>
+</html>
