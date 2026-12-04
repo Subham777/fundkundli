@@ -88,8 +88,8 @@ Without `ADSENSE`, the site has no ads and no third-party scripts.
 
 ## AI assistant (optional)
 
-`agent/` is a Cloudflare Worker that adds **Kundli AI**, a chat assistant. It uses Claude with tools over the
-site's own data: fund search, returns and ranks, category rankings, and SIP replays. The API key stays on the
+`agent/` is a Cloudflare Worker that adds **Kundli Baba**, a chat assistant. It uses free Cloudflare Workers AI (or Claude, optionally) with tools over the
+site's own data: fund search, returns and ranks, category rankings, and SIP replays. Any API key stays on the
 server. Deploy steps, safeguards and costs are in [agent/README.md](agent/README.md). To turn the chat button on,
 set the `AGENT_URL` repository variable.
 

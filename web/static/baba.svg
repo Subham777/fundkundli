@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Kundli Baba">
+  <!-- Kundli Baba: Fund Kundli's chat mascot. A meditating sage whose crystal ball shows a rising chart. -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="65%">
+      <stop offset="0" stop-color="#1b2140"/><stop offset="1" stop-color="#070a14"/>
+    </radialGradient>
+    <linearGradient id="turban" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#818cf8"/><stop offset="1" stop-color="#c084fc"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6cfa4"/><stop offset="1" stop-color="#e0a878"/>
+    </linearGradient>
+    <radialGradient id="orb" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#e0fbff"/><stop offset=".35" stop-color="#22d3ee"/><stop offset="1" stop-color="#4338ca"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      .orb-glow { animation: orb 2.6s ease-in-out infinite; transform-origin: 47px 49px; }
+      .spark { animation: twinkle 2.6s ease-in-out infinite; }
+      @keyframes orb { 50% { opacity: .55; transform: scale(1.18); } }
+      @keyframes twinkle { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) { .orb-glow, .spark { animation: none; } }
+    </style>
+  </defs>
+
+  <circle cx="32" cy="32" r="31" fill="url(#bg)"/>
+  <circle cx="32" cy="32" r="30.5" fill="none" stroke="url(#turban)" stroke-opacity=".6"/>
+
+  <!-- beard -->
+  <path d="M20.5 35.5C21.5 46 26.5 54.5 32 57c5.5-2.5 10.5-11 11.5-21.5-3 3.6-7 5-11.5 4.6-4.5.4-8.5-1-11.5-4.6Z" fill="#eef2fb"/>
+  <path d="M26 45c2 3 4 5 6 6m6-6c-2 3-4 5-6 6" fill="none" stroke="#c9d0de" stroke-width=".9" stroke-linecap="round"/>
+  <!-- face -->
+  <ellipse cx="32" cy="33" rx="10.8" ry="11.5" fill="url(#skin)"/>
+  <!-- closed, meditating eyes -->
+  <path d="M25.6 33.2q2.4 2.1 4.8 0M33.6 33.2q2.4 2.1 4.8 0" fill="none" stroke="#3b2a1e" stroke-width="1.3" stroke-linecap="round"/>
+  <!-- tilak -->
+  <path d="M32 27.4v3.2" stroke="#fb7185" stroke-width="1.7" stroke-linecap="round"/>
+  <!-- moustache -->
+  <path d="M26.5 39.6c2.6-2.2 4.4-1.8 5.5-.4 1.1-1.4 2.9-1.8 5.5.4" fill="none" stroke="#eef2fb" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- turban -->
+  <path d="M19.6 30.5C18.6 19.8 24.5 12.6 32 12.6s13.4 7.2 12.4 17.9c-3.6-3.3-8-4.6-12.4-4.6s-8.8 1.3-12.4 4.6Z" fill="url(#turban)"/>
+  <path d="M22 23.5c4-3.4 16-3.4 20 0M21 27c5-3.6 17-3.6 22 0" fill="none" stroke="#05070d" stroke-opacity=".28" stroke-width="1.1" stroke-linecap="round"/>
+  <path d="M33.4 20.6c1.5-3.6 3.6-6.2 6.6-7.6-1 2.8-2.8 5.6-5 7.8" fill="#fbbf24"/>
+  <circle cx="32" cy="22" r="2.7" fill="#fbbf24" stroke="#fff7d6" stroke-width=".8" filter="url(#glow)"/>
+
+  <!-- crystal ball with a rising chart -->
+  <circle class="orb-glow" cx="47" cy="49" r="9.5" fill="#22d3ee" fill-opacity=".25"/>
+  <path d="M41.5 57.5h11l-1.6-2.6h-7.8Z" fill="#a78bfa"/>
+  <circle cx="47" cy="49" r="7.4" fill="url(#orb)" filter="url(#glow)"/>
+  <polyline points="42.6,52.2 45,49.8 46.8,51.2 51,46" fill="none" stroke="#ffffff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M49.6 46h1.4v1.4" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle class="spark" cx="44" cy="45.6" r=".9" fill="#ffffff"/>
+</svg>

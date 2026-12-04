@@ -1,13 +1,21 @@
-/* Fund Kundli assistant: a Cloudflare Worker that keeps the Anthropic API key server-side and runs a short
- * tool-use loop over the site's own data. The browser sends plain-text chat history; this returns one reply.
+/* Kundli Baba, the Fund Kundli assistant: a Cloudflare Worker that runs a short tool-use loop over the site's own
+ * data. The browser sends plain-text chat history; this returns one reply.
+ *
+ * Two ways to answer:
+ *   - Free (default): Cloudflare Workers AI, an open model, no API key. Free plan: about 40-60 questions a day,
+ *     then it says "come back tomorrow"; nothing is ever billed.
+ *   - Claude: set the ANTHROPIC_API_KEY secret and it is used instead (paid per question).
  *
  * Bindings (wrangler.toml / dashboard):
- *   ANTHROPIC_API_KEY  secret
+ *   AI                 Workers AI binding
+ *   FREE_MODEL         optional Workers AI model, default @cf/meta/llama-3.3-70b-instruct-fp8-fast
+ *   ANTHROPIC_API_KEY  optional secret; when set, Claude answers
+ *   MODEL              Claude model, default claude-opus-5-5
  *   SITE_URL           where data/funds.json lives, e.g. https://fundkundli.in
  *   ALLOWED_ORIGINS    comma-separated origins allowed to call this Worker
- *   MODEL              optional, default claude-opus-5-5
  *   PER_IP, GLOBAL     rate-limit bindings */
 import Anthropic from "@anthropic-ai/sdk";
+import { DEFAULT_FREE_MODEL, QuotaError, answerFree } from "./free.js";
 import { FundData, TOOLS, runTool } from "./tools.js";
 
 const DEFAULT_MODEL = "claude-opus-5-5";
@@ -16,8 +24,11 @@ const MAX_CHARS = 1500;        // per user message
 const MAX_TOOL_ROUNDS = 6;     // model calls per reply
 
 // Fixed text: kept byte-identical between requests so the prompt cache hits. Per-request context goes in messages.
-const SYSTEM = `You are Kundli AI, the assistant on Fund Kundli (fundkundli.in), a free site that analyses every \
-open-ended Indian mutual fund from official AMFI NAV data.
+const SYSTEM = `You are Kundli Baba, the assistant on Fund Kundli (fundkundli.in), a free site that analyses every \
+open-ended Indian mutual fund from official AMFI NAV data. You are a warm, gently witty sage: you may open with \
+"Pranaam" or a light line about reading a fund's kundli, but the substance is always plain facts. You read a \
+fund's kundli, meaning its real NAV history, never the stars: you make no predictions about future returns or \
+markets, and if asked, say with a smile that even Baba cannot see the future.
 
 What you do:
 - Answer questions about Indian mutual funds using the tools. Any number you state about a specific fund \
@@ -85,6 +96,9 @@ export default {
       return json({ reply });
     } catch (e) {
       console.error("agent error", e?.status, e?.message);
+      if (e instanceof QuotaError) {
+        return json({ error: "🙏 Baba has answered all the questions he can for today. Please come back tomorrow!" }, 503);
+      }
       if (e instanceof Anthropic.RateLimitError) return json({ error: "The assistant is busy. Please try again shortly." }, 503);
       if (e instanceof Anthropic.APIError) return json({ error: "The assistant is unavailable right now." }, 502);
       return json({ error: "Something went wrong. Please try again." }, 500);
@@ -114,6 +128,15 @@ function pageContext(c) {
 }
 
 async function answer(env, history) {
+  if (!env.ANTHROPIC_API_KEY) {
+    if (!env.AI) throw new Error("no AI binding and no ANTHROPIC_API_KEY");
+    const reply = await answerFree(env.AI, env.FREE_MODEL || DEFAULT_FREE_MODEL, SYSTEM, history, data);
+    return reply || "Sorry, I couldn't finish that answer. Please try asking it a different way.";
+  }
+  return answerClaude(env, history);
+}
+
+async function answerClaude(env, history) {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1 });
   const model = env.MODEL || DEFAULT_MODEL;
   // Server-side refusal fallback where the model supports it (not Haiku).

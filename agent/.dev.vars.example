@@ -1,4 +1,4 @@
 # Copy to .dev.vars for `npm run dev` (never commit .dev.vars).
-ANTHROPIC_API_KEY=sk-ant-...
+# ANTHROPIC_API_KEY=sk-ant-...   (optional: answer with Claude instead of free Workers AI)
 ALLOWED_ORIGINS=http://127.0.0.1:8001
 SITE_URL=https://fundkundli.in

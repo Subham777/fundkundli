@@ -280,14 +280,12 @@ use its services</a>.</p>"""
         chat = ""
         if self.agent_url:
             chat = """
-<h2>Kundli AI chat</h2>
-<p>If you use the Kundli AI assistant, the messages you type, the chat so far and the fund page you are on are
-sent to our server (a Cloudflare Worker) and from there to Anthropic, which provides the AI model, to produce a
-reply. Your IP address is used briefly to limit how many messages one visitor can send. We do not store chats;
-the conversation is kept only in your browser tab and is cleared when you close it. Anthropic handles the
-messages under its <a href="https://www.anthropic.com/legal/commercial-terms" rel="nofollow">commercial terms</a>
-and does not use them to train its models. Don't type personal details such as your PAN, bank or folio
-numbers into the chat.</p>"""
+<h2>Kundli Baba chat</h2>
+<p>If you use the Kundli Baba chat assistant, the messages you type, the chat so far and the fund page you are on
+are sent to our server (a Cloudflare Worker), which passes them to an AI model to write a reply: Cloudflare Workers
+AI, or Anthropic's Claude if we switch to it. Your IP address is used briefly to limit how many messages one
+visitor can send. We do not store chats; the conversation is kept only in your browser tab and is cleared when you
+close it. Don't type personal details such as your PAN, bank or folio numbers into the chat.</p>"""
         body = f"""
 <h1>Privacy policy</h1>
 <p class="muted">Last updated {self.as_of:%d %B %Y}</p>

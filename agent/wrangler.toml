@@ -3,11 +3,17 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Free answers from Cloudflare Workers AI. On the Workers Free plan this is capped at a daily allowance
+# (10,000 Neurons, about 40-60 questions with the model below); past it, requests fail and nothing is billed.
+[ai]
+binding = "AI"
+
 [vars]
 SITE_URL = "https://fundkundli.in"
 ALLOWED_ORIGINS = "https://fundkundli.in"
+FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+# Optional, paid: `npx wrangler secret put ANTHROPIC_API_KEY` switches answers to Claude (MODEL below).
 MODEL = "claude-opus-5-5"
-# ANTHROPIC_API_KEY is a secret: npx wrangler secret put ANTHROPIC_API_KEY
 
 # Per-visitor limit: 6 messages a minute from one IP address.
 [[ratelimits]]
@@ -18,11 +24,11 @@ namespace_id = "1001"
   limit = 6
   period = 60
 
-# Site-wide limit: 40 messages a minute in total, a ceiling on spend if the site is hammered.
+# Site-wide limit: 20 messages a minute in total, so a burst can't use up the day's free allowance in minutes.
 [[ratelimits]]
 name = "GLOBAL"
 namespace_id = "1002"
 
   [ratelimits.simple]
-  limit = 40
+  limit = 20
   period = 60

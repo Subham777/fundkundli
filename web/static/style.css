@@ -287,20 +287,34 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* ------------------------------------------------------------------ Kundli AI chat */
-.chat-fab { position: fixed; right: 20px; bottom: 20px; z-index: 1040; border: 0; border-radius: 999px; padding: 12px 20px;
-  font-weight: 600; color: #05070d; background: var(--grad); box-shadow: 0 14px 40px -10px rgb(129 140 248 / .8);
-  transition: transform .15s ease; }
-.chat-fab:hover { transform: translateY(-2px); }
-.chat-fab span { margin-right: 4px; }
+.chat-fab { position: fixed; right: 20px; bottom: 20px; z-index: 1040; display: flex; align-items: center; gap: 10px;
+  border: 1px solid rgb(129 140 248 / .55); border-radius: 999px; padding: 5px 18px 5px 5px; color: var(--text);
+  background: linear-gradient(rgb(10 14 24 / .92), rgb(10 14 24 / .92)) padding-box, var(--grad) border-box;
+  border-color: transparent; box-shadow: 0 14px 40px -10px rgb(129 140 248 / .8); text-align: left;
+  transition: transform .2s cubic-bezier(.2, .7, .2, 1); }
+.chat-fab:hover { transform: translateY(-3px) scale(1.03); }
+.fab-avatar { width: 48px; height: 48px; border-radius: 50%; flex: none;
+  box-shadow: 0 0 0 2px rgb(34 211 238 / .35), 0 0 22px rgb(34 211 238 / .45); }
+.fab-text { display: flex; flex-direction: column; line-height: 1.15; font-weight: 700; font-size: .98rem; }
+.fab-text small { font-weight: 500; font-size: .72rem; color: var(--muted); letter-spacing: .02em; }
+@keyframes baba-float { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-3px) rotate(-3deg); } }
+@keyframes halo { 0% { box-shadow: 0 0 0 0 rgb(34 211 238 / .55), 0 0 22px rgb(34 211 238 / .45); }
+  100% { box-shadow: 0 0 0 14px rgb(34 211 238 / 0), 0 0 22px rgb(34 211 238 / .45); } }
+.motion .fab-avatar { animation: baba-float 3.2s ease-in-out infinite, halo 2.4s ease-out infinite; }
+.chat-title { display: flex; align-items: center; gap: 10px; }
+.chat-title small { display: block; font-size: .72rem; color: var(--muted); }
+.chat-avatar { width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 16px rgb(34 211 238 / .35); }
+.msg-row { align-self: flex-start; display: flex; gap: 8px; align-items: flex-end; max-width: 94%; }
+.msg-row .msg { max-width: 100%; }
+.msg-avatar { width: 28px; height: 28px; border-radius: 50%; flex: none; }
 .chat-panel { position: fixed; right: 20px; bottom: 20px; z-index: 1050; width: min(400px, calc(100vw - 24px));
   height: min(600px, calc(100vh - 100px)); display: flex; flex-direction: column; border: 1px solid var(--line-2);
-  border-radius: var(--radius); background: rgb(10 14 24 / .94); backdrop-filter: blur(18px);
+  border-radius: var(--radius); background: rgb(10 14 24 / .96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 30px 80px -20px rgb(0 0 0 / .8), 0 0 0 1px rgb(34 211 238 / .08); overflow: hidden; }
 .chat-panel[hidden], .chat-fab[hidden] { display: none; }
 .chat-panel header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 12px 18px;
   border-bottom: 1px solid var(--line); }
-.chat-panel header strong { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.chat-beta { margin-left: 8px; font-size: .7rem; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
+.chat-panel header strong { font-size: 1.02rem; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .chat-x { border: 0; background: none; color: var(--muted); font-size: 1.3rem; line-height: 1; padding: 4px 8px; border-radius: 8px; }
 .chat-x:hover { color: var(--text); background: var(--surface-2); }
 .chat-log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -308,8 +322,8 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .msg p { margin: 0 0 .5em; } .msg p:last-child, .msg ul:last-child { margin-bottom: 0; }
 .msg ul { margin: 0 0 .5em; padding-left: 1.2em; }
 .msg-user { align-self: flex-end; background: rgb(34 211 238 / .14); border: 1px solid rgb(34 211 238 / .25); border-bottom-right-radius: 4px; }
-.msg-assistant { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
-.msg-error { align-self: flex-start; color: var(--down); border: 1px solid rgb(251 113 133 / .3); background: rgb(251 113 133 / .08); }
+.msg-assistant { background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg-error { color: var(--down); border: 1px solid rgb(251 113 133 / .3); background: rgb(251 113 133 / .08); }
 .msg-wait { display: flex; gap: 5px; padding: 14px; }
 .msg-wait span { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); animation: chat-dot 1.2s infinite ease-in-out; }
 .msg-wait span:nth-child(2) { animation-delay: .15s; background: #818cf8; }
@@ -322,8 +336,9 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .chat-form .btn { flex: none; width: 42px; padding: 0; font-weight: 700; }
 .chat-note { margin: 0; padding: 0 14px 10px; font-size: .72rem; color: var(--muted); text-align: center; }
 @media (max-width: 576px) {
-  .chat-panel { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; }
-  .chat-fab { right: 14px; bottom: 14px; }
+  .chat-panel { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; background: var(--bg-2); }
+  .chat-fab { right: 14px; bottom: 14px; padding-right: 14px; }
+  .fab-text small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .msg-wait span { animation: none; opacity: .7; } }
 
@@ -444,9 +459,7 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .motion .chat-panel:not([hidden]) { animation: panel-in .35s cubic-bezier(.2, .9, .3, 1.1) both; transform-origin: bottom right; }
 @keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
 .motion .msg { animation: msg-in .3s ease-out both; }
-@keyframes fab-glow { 0%, 100% { box-shadow: 0 14px 40px -10px rgb(129 140 248 / .8); }
-  50% { box-shadow: 0 14px 50px -6px rgb(34 211 238 / .9); } }
-.motion .chat-fab { animation: fab-glow 3.5s ease-in-out infinite; }
+
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;

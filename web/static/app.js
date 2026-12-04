@@ -601,12 +601,12 @@
     if (e.key === "/" && input && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) { e.preventDefault(); input.focus(); }
   });
 
-  // ------------------------------------------------------------------ Kundli AI chat
+  // ------------------------------------------------------------------ Kundli Baba chat
   // Talks to the assistant Worker (agent/) when the build sets PAGE.agent. The chat lives in sessionStorage only.
   const CHAT_KEY = "fk-chat";
   const SUGGEST = {
-    fund: ["Explain this fund's returns", "Direct vs regular for this fund?", "₹10,000 SIP for 5 years here?"],
-    any: ["Best 5-year small cap returns?", "What is XIRR?", "SIP or lump sum: which did better?"],
+    fund: ["Read this fund's kundli", "Direct vs regular here?", "₹10,000 SIP for 5 years?"],
+    any: ["Top small caps over 5 years?", "What is XIRR?", "Is a regular plan worth it?"],
   };
 
   /** Tiny, safe markdown: escape everything, then allow **bold**, [links](https://...|/path), lists, paragraphs. */
@@ -643,17 +643,21 @@
     const form = h("form", { class: "chat-form" }, input, send);
     const reset = h("button", { class: "chat-x", type: "button", title: "New chat", "aria-label": "New chat" }, "↺");
     const close = h("button", { class: "chat-x", type: "button", title: "Close", "aria-label": "Close chat" }, "×");
-    const panel = h("section", { class: "chat-panel", role: "dialog", "aria-label": "Kundli AI", hidden: true },
-      h("header", {}, h("div", {}, h("strong", {}, "Kundli AI"), h("span", { class: "chat-beta" }, "beta")), h("div", {}, reset, close)),
+    const avatar = (cls) => h("img", { class: cls, src: `${BASE}static/baba.svg`, alt: "", width: 40, height: 40 });
+    const panel = h("section", { class: "chat-panel", role: "dialog", "aria-label": "Kundli Baba", hidden: true },
+      h("header", {}, h("div", { class: "chat-title" }, avatar("chat-avatar"),
+        h("div", {}, h("strong", {}, "Kundli Baba"), h("small", {}, "Reads a fund's kundli, not the stars"))),
+        h("div", {}, reset, close)),
       log, chips, form,
       h("p", { class: "chat-note" }, "AI answers from AMFI data. Can be wrong; not investment advice."));
-    const fab = h("button", { class: "chat-fab", type: "button", "aria-label": "Ask Kundli AI" }, h("span", {}, "✦"), " Ask AI");
+    const fab = h("button", { class: "chat-fab", type: "button", "aria-label": "Ask Kundli Baba" },
+      avatar("fab-avatar"), h("span", { class: "fab-text" }, h("small", {}, "Confused?"), "Ask Baba"));
     document.body.append(fab, panel);
 
     const bubble = (role, text) => {
       const el = h("div", { class: `msg msg-${role}` });
       if (role === "assistant") el.innerHTML = renderMd(text); else el.textContent = text;
-      log.append(el);
+      log.append(role === "user" ? el : h("div", { class: "msg-row" }, avatar("msg-avatar"), el));
       log.scrollTop = log.scrollHeight;
       return el;
     };
@@ -664,8 +668,8 @@
     const draw = () => {
       log.replaceChildren();
       bubble("assistant", context
-        ? `Hi! Ask me anything about **${context.name}** or any other mutual fund. I use Fund Kundli's AMFI data.`
-        : "Hi! I can look up any Indian mutual fund's returns, rank funds in a category, run SIP numbers and explain the jargon.");
+        ? `🙏 Pranaam! Shall I read the kundli of **${context.name}**? Ask about its returns, its SIP history, or how it compares.`
+        : "🙏 Pranaam! I am Kundli Baba. I read a fund's kundli (its real NAV history), not the stars. Ask me about any Indian mutual fund, SIPs or the jargon.");
       history.forEach((m) => bubble(m.role, m.content));
       drawChips();
     };
