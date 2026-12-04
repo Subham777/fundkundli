@@ -650,8 +650,9 @@
         h("div", {}, reset, close)),
       log, chips, form,
       h("p", { class: "chat-note" }, "AI answers from AMFI data. Can be wrong; not investment advice."));
-    const fab = h("button", { class: "chat-fab", type: "button", "aria-label": "Ask Kundli Baba" },
-      avatar("fab-avatar"), h("span", { class: "fab-text" }, h("small", {}, "Confused?"), "Ask Baba"));
+    const fab = h("button", { class: "chat-fab", type: "button", "aria-label": "Ask Kundli Baba", title: "Ask Kundli Baba" },
+      h("img", { src: `${BASE}static/baba-sitting.svg`, alt: "", width: 84, height: 84 }),
+      h("span", { class: "fab-tip" }, "Ask Baba"));
     document.body.append(fab, panel);
 
     const bubble = (role, text) => {
@@ -764,7 +765,7 @@
 
     // Ripple from the press point on buttons, chips and range toggles.
     addEventListener("pointerdown", (e) => {
-      const el = e.target.closest?.(".btn, .seg button, .ranges button, .chip, .pill, .preset, .chat-fab, .nav-link");
+      const el = e.target.closest?.(".btn, .seg button, .ranges button, .chip, .pill, .preset, .nav-link");
       if (!el || e.button > 0) return;
       const r = el.getBoundingClientRect(), size = Math.max(r.width, r.height) * 2.2;
       const dot = h("span", { class: "ripple", style: `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px` });

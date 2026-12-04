@@ -287,20 +287,19 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* ------------------------------------------------------------------ Kundli AI chat */
-.chat-fab { position: fixed; right: 20px; bottom: 20px; z-index: 1040; display: flex; align-items: center; gap: 10px;
-  border: 1px solid rgb(129 140 248 / .55); border-radius: 999px; padding: 5px 18px 5px 5px; color: var(--text);
-  background: linear-gradient(rgb(10 14 24 / .92), rgb(10 14 24 / .92)) padding-box, var(--grad) border-box;
-  border-color: transparent; box-shadow: 0 14px 40px -10px rgb(129 140 248 / .8); text-align: left;
-  transition: transform .2s cubic-bezier(.2, .7, .2, 1); }
-.chat-fab:hover { transform: translateY(-3px) scale(1.03); }
-.fab-avatar { width: 48px; height: 48px; border-radius: 50%; flex: none;
-  box-shadow: 0 0 0 2px rgb(34 211 238 / .35), 0 0 22px rgb(34 211 238 / .45); }
-.fab-text { display: flex; flex-direction: column; line-height: 1.15; font-weight: 700; font-size: .98rem; }
-.fab-text small { font-weight: 500; font-size: .72rem; color: var(--muted); letter-spacing: .02em; }
-@keyframes baba-float { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-3px) rotate(-3deg); } }
-@keyframes halo { 0% { box-shadow: 0 0 0 0 rgb(34 211 238 / .55), 0 0 22px rgb(34 211 238 / .45); }
-  100% { box-shadow: 0 0 0 14px rgb(34 211 238 / 0), 0 0 22px rgb(34 211 238 / .45); } }
-.motion .fab-avatar { animation: baba-float 3.2s ease-in-out infinite, halo 2.4s ease-out infinite; }
+/* The chat button is just Baba, floating in the corner: no capsule. A label slides out on hover/focus. */
+.chat-fab { position: fixed; right: 14px; bottom: 10px; z-index: 1040; border: 0; padding: 0; background: none;
+  width: 84px; height: 84px; cursor: pointer; filter: drop-shadow(0 8px 18px rgb(0 0 0 / .6));
+  transition: transform .25s cubic-bezier(.2, .7, .2, 1); -webkit-tap-highlight-color: transparent; }
+.chat-fab img { width: 100%; height: 100%; display: block; }
+.chat-fab:hover, .chat-fab:focus-visible { transform: scale(1.08); }
+.chat-fab:active { transform: scale(.95); }
+.chat-fab:focus-visible { outline: none; }
+.chat-fab:focus-visible img { outline: 2px solid var(--cyan); outline-offset: 2px; border-radius: 50%; }
+.fab-tip { position: absolute; right: calc(100% + 4px); top: 50%; translate: 6px -50%; opacity: 0; pointer-events: none;
+  white-space: nowrap; font-size: .82rem; font-weight: 650; color: var(--text); padding: 6px 12px; border-radius: 999px;
+  background: rgb(10 14 24 / .92); border: 1px solid var(--line-2); transition: opacity .2s, translate .2s; }
+.chat-fab:hover .fab-tip, .chat-fab:focus-visible .fab-tip { opacity: 1; translate: 0 -50%; }
 .chat-title { display: flex; align-items: center; gap: 10px; }
 .chat-title small { display: block; font-size: .72rem; color: var(--muted); }
 .chat-avatar { width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 16px rgb(34 211 238 / .35); }
@@ -337,8 +336,7 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .chat-note { margin: 0; padding: 0 14px 10px; font-size: .72rem; color: var(--muted); text-align: center; }
 @media (max-width: 576px) {
   .chat-panel { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; background: var(--bg-2); }
-  .chat-fab { right: 14px; bottom: 14px; padding-right: 14px; }
-  .fab-text small { display: none; }
+  .chat-fab { right: 8px; bottom: 6px; width: 70px; height: 70px; }
 }
 @media (prefers-reduced-motion: reduce) { .msg-wait span { animation: none; opacity: .7; } }
 
@@ -378,7 +376,6 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 
 /* Press ripple. */
 :is(.btn, .seg button, .ranges button, .chip, .pill, .preset, .nav-link) { position: relative; overflow: hidden; }
-.chat-fab { overflow: hidden; }
 .ripple { position: absolute; border-radius: 50%; pointer-events: none; transform: scale(0); opacity: .55;
   background: radial-gradient(circle, rgb(255 255 255 / .55), rgb(34 211 238 / .25) 40%, transparent 70%);
   animation: ripple .65s cubic-bezier(.2, .7, .2, 1) forwards; }
