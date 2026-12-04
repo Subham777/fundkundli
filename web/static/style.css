@@ -129,7 +129,7 @@ a.card:hover { border-color: rgb(34 211 238 / .45); transform: translateY(-2px);
 /* ---------------------------------------------------------- home */
 .hero { padding: 64px 0 20px; }
 .hero h1 { font-size: clamp(2.3rem, 7vw, 4.4rem); line-height: 1.02; letter-spacing: -.045em; margin: .45em 0 .35em; }
-.search { position: relative; max-width: 700px; margin-top: 26px; }
+.search { position: relative; z-index: 30; max-width: 700px; margin-top: 26px; }
 .search-icon { position: absolute; left: 18px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; fill: none;
   stroke: var(--muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; z-index: 2; }
 .search input { width: 100%; font: inherit; font-size: 1.08rem; color: var(--text); padding: 18px 56px 18px 50px;
@@ -241,9 +241,8 @@ td .sub { font-size: .78rem; color: var(--muted); margin-top: 2px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .85rem; margin-top: 12px; color: var(--muted); }
 .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 7px; }
 .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 18px; }
-.field label { display: block; font-size: .74rem; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .08em; font-weight: 650; }
+.field label, .field .form-label { display: block; font-size: .74rem; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .08em; font-weight: 650; }
 .field input { font-family: var(--mono); }
-.field input[type="month"]::-webkit-calendar-picker-indicator { filter: invert(.8); }
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: rgb(0 0 0 / .3); border: 1px solid var(--line); margin-bottom: 16px; }
 .seg button { font: inherit; font-size: .9rem; background: none; border: 0; padding: 7px 16px; border-radius: 9px; cursor: pointer; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); box-shadow: 0 0 0 1px var(--line-2) inset; }
@@ -327,3 +326,130 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
   .chat-fab { right: 14px; bottom: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .msg-wait span { animation: none; opacity: .7; } }
+
+/* ================================================================== motion
+   Everything below is decoration. Reveal styles only apply once app.js adds .motion to <html>,
+   so the page is fully visible without JavaScript, and nothing animates for prefers-reduced-motion. */
+
+/* Living background: the ambient glow drifts, the gradient text shimmers. */
+@keyframes aurora { 0% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(3%, 2%, 0) scale(1.08); }
+  100% { transform: translate3d(-2%, 4%, 0) scale(1.04); } }
+.motion body::before { animation: aurora 22s ease-in-out infinite alternate; will-change: transform; }
+@keyframes shimmer-text { to { background-position: 200% center; } }
+.motion .grad, .motion .chat-panel header strong {
+  background-image: linear-gradient(100deg, #22d3ee, #818cf8, #c084fc, #818cf8, #22d3ee);
+  background-size: 200% auto; animation: shimmer-text 6s linear infinite; }
+
+/* Scroll reveal: rise out of a soft blur. */
+.motion .reveal { opacity: 0; transform: translateY(22px) scale(.985); filter: blur(4px);
+  transition: opacity .7s cubic-bezier(.2, .7, .2, 1), transform .7s cubic-bezier(.2, .7, .2, 1), filter .7s ease;
+  transition-delay: var(--d, 0ms); }
+.motion .reveal.in { opacity: 1; transform: none; filter: none; }
+
+/* Cursor spotlight: a soft glow inside the card plus a lit edge that tracks the pointer. */
+.kpi, .stat, .preset { position: relative; }
+.motion :is(.card, .kpi, .stat, .preset)::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .35s;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), rgb(34 211 238 / .09), transparent 45%); }
+.motion :is(.card, .kpi, .stat, .preset)::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0;
+  transition: opacity .35s;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), rgb(34 211 238 / .9), rgb(167 139 250 / .5) 45%, transparent 75%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.motion :is(.card, .kpi, .stat, .preset):hover::before, .motion :is(.card, .kpi, .stat, .preset):hover::after { opacity: 1; }
+.kpi, .stat { transition: transform .25s cubic-bezier(.2, .7, .2, 1), border-color .25s; }
+.motion .kpi:hover, .motion .stat:hover { transform: translateY(-3px); }
+
+/* Press ripple. */
+:is(.btn, .seg button, .ranges button, .chip, .pill, .preset, .nav-link) { position: relative; overflow: hidden; }
+.chat-fab { overflow: hidden; }
+.ripple { position: absolute; border-radius: 50%; pointer-events: none; transform: scale(0); opacity: .55;
+  background: radial-gradient(circle, rgb(255 255 255 / .55), rgb(34 211 238 / .25) 40%, transparent 70%);
+  animation: ripple .65s cubic-bezier(.2, .7, .2, 1) forwards; }
+@keyframes ripple { to { transform: scale(1); opacity: 0; } }
+
+/* Gradient buttons: a light sweep on hover. */
+.btn-grad::after { content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%);
+  background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / .55) 50%, transparent 80%); }
+.btn-grad:hover::after { transition: transform .7s ease; transform: translateX(120%); }
+
+/* Segmented toggles: the chosen option lands with a little glow. */
+@keyframes press-glow { 0% { box-shadow: 0 0 0 0 rgb(34 211 238 / .6); } 100% { box-shadow: 0 0 0 10px rgb(34 211 238 / 0); } }
+.ranges button[aria-pressed="true"], .seg button[aria-pressed="true"] { animation: press-glow .6s ease-out; }
+.ranges button, .seg button { transition: color .2s, background-color .2s, transform .15s; }
+.ranges button:active, .seg button:active { transform: scale(.94); }
+
+/* Charts: the data is revealed left to right behind a glowing scan line, then the latest point pulses. */
+@keyframes plot-reveal { from { clip-path: inset(-20px 100% -20px -20px); } to { clip-path: inset(-20px -20px -20px -20px); } }
+@keyframes scan { 0% { transform: translateX(0); opacity: 0; } 8% { opacity: 1; } 88% { opacity: 1; }
+  100% { transform: translateX(var(--plot-w, 600px)); opacity: 0; } }
+@keyframes endpoint-in { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: scale(1); } }
+@keyframes endpoint-pulse { 0% { stroke-width: 0; stroke-opacity: .7; } 100% { stroke-width: 18; stroke-opacity: 0; } }
+.chart svg.anim .plot { animation: plot-reveal 1.3s cubic-bezier(.45, .05, .25, 1) both; }
+.chart .scan { opacity: 0; pointer-events: none; }
+.chart .scan line { stroke: #e0fbff; stroke-width: 2; filter: drop-shadow(0 0 4px var(--cyan)) drop-shadow(0 0 12px var(--cyan)); }
+.chart svg.anim .scan { animation: scan 1.3s cubic-bezier(.45, .05, .25, 1) both; }
+.chart .endpoint { stroke: currentColor; transform-box: fill-box; transform-origin: center;
+  animation: endpoint-pulse 2.2s ease-out infinite; filter: drop-shadow(0 0 6px currentColor); }
+.chart svg.anim .endpoint { animation: endpoint-in .4s 1.2s cubic-bezier(.3, 1.6, .5, 1) both, endpoint-pulse 2.2s 1.6s ease-out infinite; }
+.chart svg.wait .plot, .chart svg.wait .scan, .chart svg.wait .endpoint { animation-play-state: paused; }
+.chart .tip { animation: tip-in .15s ease-out; }
+@keyframes tip-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* Calculator results: changed numbers flash. */
+@keyframes bump { 0% { border-color: rgb(34 211 238 / .7); box-shadow: 0 0 22px -4px rgb(34 211 238 / .55); }
+  100% { border-color: var(--line); box-shadow: none; } }
+.stat.bump { animation: bump .8s ease-out; }
+.stat .value { font-variant-numeric: tabular-nums; }
+
+/* Search results drop in one after another. */
+@keyframes drop-in { from { opacity: 0; transform: translateY(-6px); } }
+.results li { animation: drop-in .28s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 28ms);
+  transition: background-color .15s, transform .15s; }
+.results li[aria-selected="true"] { transform: translateX(4px); box-shadow: inset 2px 0 0 var(--cyan); }
+.search input { transition: border-color .25s, box-shadow .35s; }
+.search input:focus { box-shadow: 0 0 0 4px rgb(34 211 238 / .12), 0 0 40px -6px rgb(34 211 238 / .45); }
+
+/* Loading placeholders while NAV history downloads. */
+@keyframes skeleton { to { background-position: -200% 0; } }
+:is(.js-chart, .js-sip, .js-dvr, .js-compare):empty { min-height: 240px; border-radius: 14px;
+  background: linear-gradient(100deg, rgb(255 255 255 / .025) 30%, rgb(34 211 238 / .07) 50%, rgb(255 255 255 / .025) 70%);
+  background-size: 200% 100%; animation: skeleton 1.4s linear infinite; }
+.js-dvr:empty { min-height: 140px; }
+
+/* Compare: preset matchups, chip pop-in, rows sliding in. */
+.presets { margin: 18px 0 8px; }
+.presets[hidden], .card[hidden] { display: none; }
+.presets-head { margin-bottom: 10px; }
+.presets-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.preset { text-align: left; font: inherit; color: var(--text); padding: 16px 18px; border-radius: 16px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 4px;
+  transition: transform .25s cubic-bezier(.2, .7, .2, 1), border-color .25s; }
+.preset:hover { transform: translateY(-3px); border-color: rgb(34 211 238 / .4); }
+.preset strong { font-size: .98rem; }
+.preset span { font-size: .8rem; color: var(--muted); line-height: 1.4; }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.06); } 100% { transform: none; opacity: 1; } }
+.chip.pop { animation: pop .45s cubic-bezier(.3, 1.4, .5, 1) both; box-shadow: 0 0 24px -6px rgb(34 211 238 / .6); }
+@keyframes row-in { from { opacity: 0; transform: translateX(-12px); } }
+.rows-in tbody tr { animation: row-in .45s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 80ms); }
+
+/* Month + year pickers side by side. */
+.month-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.form-select { background-color: rgb(0 0 0 / .3); border-color: var(--line-2); color: var(--text); }
+.form-select:focus { border-color: rgb(34 211 238 / .6); box-shadow: 0 0 0 3px var(--bs-focus-ring-color); }
+
+/* Chat: the panel springs open and messages float up. */
+@keyframes panel-in { from { opacity: 0; transform: translateY(24px) scale(.96); } }
+.motion .chat-panel:not([hidden]) { animation: panel-in .35s cubic-bezier(.2, .9, .3, 1.1) both; transform-origin: bottom right; }
+@keyframes msg-in { from { opacity: 0; transform: translateY(8px); } }
+.motion .msg { animation: msg-in .3s ease-out both; }
+@keyframes fab-glow { 0%, 100% { box-shadow: 0 14px 40px -10px rgb(129 140 248 / .8); }
+  50% { box-shadow: 0 14px 50px -6px rgb(34 211 238 / .9); } }
+.motion .chat-fab { animation: fab-glow 3.5s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  .chart .scan { display: none; }
+}

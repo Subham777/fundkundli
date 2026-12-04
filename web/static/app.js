@@ -34,6 +34,55 @@
     return inr(x);
   };
 
+  // ------------------------------------------------------------------ motion helpers
+  const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const NUM_RE = /\d[\d,]*(?:\.\d+)?/;
+  const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+
+  /** Rolls the number inside `to` (e.g. "₹8,42,743", "13.0%") up from the number inside `from` (or 0). */
+  function roll(el, to, from = null, ms = 700) {
+    const b = to.match(NUM_RE);
+    if (REDUCE || !b) { el.textContent = to; return; }
+    const a = from && from.match(NUM_RE);
+    const parse = (text, m) => parseFloat(m[0].replace(/,/g, "")) * (/[-−]/.test(text.slice(0, m.index)) ? -1 : 1);
+    const x1 = parse(to, b), x0 = a ? parse(from, a) : 0;
+    if (x0 === x1) { el.textContent = to; return; }
+    const dec = (b[0].split(".")[1] || "").length, grouped = b[0].includes(",");
+    const pre = to.slice(0, b.index).replace(/[-−]/, ""), post = to.slice(b.index + b[0].length);
+    const fmt = (v) => (v < 0 ? "-" : "") + pre + (grouped
+      ? Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec })
+      : Math.abs(v).toFixed(dec)) + post;
+    const t0 = performance.now(), token = (el._roll = (el._roll || 0) + 1);
+    const step = (now) => {
+      if (el._roll !== token) return;                      // a newer roll took over
+      const t = Math.min(1, (now - t0) / ms);
+      el.textContent = t < 1 ? fmt(x0 + (x1 - x0) * easeOut(t)) : to;
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  /** Calls fn once el is at least partly on screen (immediately if IntersectionObserver is missing). */
+  function whenVisible(el, fn) {
+    if (!("IntersectionObserver" in window)) return fn();
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { io.disconnect(); fn(); }
+    }, { rootMargin: "0px 0px -10% 0px" });
+    io.observe(el);
+  }
+
+  /** Replace a results block, rolling each stat value from its previous number and flashing the ones that changed. */
+  function swapStats(out, ...kids) {
+    const prev = new Map($$(".stat", out).map((s) => [$(".label", s).textContent, $(".value", s).textContent]));
+    out.replaceChildren(...kids);
+    for (const s of $$(".stat", out)) {
+      const v = $(".value", s), label = $(".label", s).textContent, to = v.textContent, from = prev.get(label);
+      if (from === to) continue;
+      if (from) roll(v, to, from, 450); else whenVisible(v, () => roll(v, to, null, 900));
+      if (from && !REDUCE) { s.classList.remove("bump"); void s.offsetWidth; s.classList.add("bump"); }
+    }
+  }
+
   // ------------------------------------------------------------------ data
   let fundsPromise = null;
   function loadFunds() {
@@ -132,7 +181,7 @@
   };
 
   /** series: [{label, color, points: [[day, value], ...]}]; fmt formats y values for ticks/tooltip. */
-  function lineChart(container, series, { fmt = (v) => v.toFixed(2), tipFmt = fmt } = {}) {
+  function lineChart(container, series, { fmt = (v) => v.toFixed(2), tipFmt = fmt, quiet = false } = {}) {
     container.replaceChildren();
     const pts = series.flatMap((s) => s.points);
     if (!pts.length) { container.append(h("p", { class: "muted" }, "Not enough data for this period.")); return; }
@@ -160,6 +209,8 @@
       t.textContent = fmtDay(d, years > 2 ? { month: "short", year: "numeric" } : { day: "numeric", month: "short", year: "2-digit" });
       root.append(t);
     }
+    // Data goes in one group so it can be revealed left to right behind a scanning line.
+    const plot = svg("g", { class: "plot" }), ends = [];
     for (const s of series) {
       if (!s.points.length) continue;
       // Thin out to ~1 point per pixel so long histories stay light.
@@ -176,10 +227,28 @@
           svg("stop", { offset: "1", style: `stop-color:${s.color};stop-opacity:0` }));
         const defs = svg("defs"); defs.append(grad); root.append(defs);
         const first = s.points[0];
-        root.append(svg("path", { d: `${d}L${X(last[0]).toFixed(1)},${H - pad.b}L${X(first[0]).toFixed(1)},${H - pad.b}Z`, style: `fill:url(#${id})` }));
+        plot.append(svg("path", { d: `${d}L${X(last[0]).toFixed(1)},${H - pad.b}L${X(first[0]).toFixed(1)},${H - pad.b}Z`, style: `fill:url(#${id})` }));
       }
-      root.append(svg("path", { d, class: "line" + (s.dash ? "" : " glow"), style: `stroke:${s.color};color:${s.color}`, "stroke-dasharray": s.dash || "" }));
+      plot.append(svg("path", { d, class: "line" + (s.dash ? "" : " glow"), style: `stroke:${s.color};color:${s.color}`, "stroke-dasharray": s.dash || "" }));
+      if (!s.dash) ends.push(svg("circle", { cx: X(last[0]), cy: Y(last[1]), r: 4, class: "endpoint", style: `fill:${s.color};color:${s.color}` }));
     }
+    root.append(plot, ...ends);
+    // Animate a fresh draw, but not every redraw while someone is typing into a calculator.
+    const now = performance.now();
+    if (!REDUCE && !quiet && now - (container._drawnAt || -1e9) > 600) {
+      root.classList.add("anim", "wait");
+      root.style.setProperty("--plot-w", `${W - pad.l - pad.r}px`);
+      // Scan head: a bright line with a fading comet trail behind it.
+      const tid = "t" + Math.random().toString(36).slice(2, 8), trail = svg("linearGradient", { id: tid, x1: 0, x2: 1, y1: 0, y2: 0 });
+      trail.append(svg("stop", { offset: "0", style: "stop-color:#22d3ee;stop-opacity:0" }), svg("stop", { offset: "1", style: "stop-color:#22d3ee;stop-opacity:.28" }));
+      const tdefs = svg("defs"); tdefs.append(trail);
+      const scan = svg("g", { class: "scan" });
+      scan.append(svg("rect", { x: pad.l - 90, y: pad.t, width: 90, height: H - pad.t - pad.b, style: `fill:url(#${tid})` }),
+        svg("line", { x1: pad.l, x2: pad.l, y1: pad.t, y2: H - pad.b }));
+      root.append(tdefs, scan);
+      whenVisible(root, () => root.classList.remove("wait"));
+    }
+    container._drawnAt = now;
     for (const s of series) s.xs = Int32Array.from(s.points, (p) => p[0]);
     const hover = svg("line", { y1: pad.t, y2: H - pad.b, class: "hover", visibility: "hidden" });
     root.append(hover);
@@ -250,19 +319,26 @@
     const input = $("input", box), results = $(".results", box);
     let items = [], active = -1;
     const render = () => {
+      // Pick on click. Cancelling pointerdown keeps focus in the input, so blur doesn't close the list first;
+      // picking on pointerdown instead would hide the list mid-tap and let the click land on the page beneath.
       results.replaceChildren(...items.map((f, i) => h("li", {
-        role: "option", "aria-selected": String(i === active),
-        onmousedown: (e) => { e.preventDefault(); choose(i); },
+        role: "option", "aria-selected": String(i === active), style: `--i:${i}`,
+        onpointerdown: (e) => e.preventDefault(), onmousedown: (e) => e.preventDefault(),
+        onclick: () => choose(i),
       }, h("div", {}, f.name), h("div", { class: "meta" }, `${f.category} · 1Y ${pct(f.r1)} · 5Y ${pct(f.r5)}`))));
     };
+    const mark = () => $$("li", results).forEach((li, i) => {
+      li.setAttribute("aria-selected", String(i === active));
+      if (i === active) li.scrollIntoView({ block: "nearest" });
+    });
     const choose = (i) => { if (items[i]) { onPick(items[i]); input.value = ""; items = []; render(); } };
     input.addEventListener("input", async () => {
       const { list } = await loadFunds();
       items = search(list, input.value); active = items.length ? 0 : -1; render();
     });
     input.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") { active = Math.min(items.length - 1, active + 1); render(); e.preventDefault(); }
-      else if (e.key === "ArrowUp") { active = Math.max(0, active - 1); render(); e.preventDefault(); }
+      if (e.key === "ArrowDown") { active = Math.min(items.length - 1, active + 1); mark(); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { active = Math.max(0, active - 1); mark(); e.preventDefault(); }
       else if (e.key === "Enter") { choose(active); e.preventDefault(); }
       else if (e.key === "Escape") { items = []; render(); }
     });
@@ -276,7 +352,7 @@
   async function initFundChart(el) {
     const s = await loadNav(+el.dataset.code);
     const last = s.days[s.days.length - 1];
-    const draw = (years) => {
+    const draw = (years, quiet = false) => {
       const from = years ? yearsAgo(last, years) : s.days[0];
       const i0 = lowerBound(s.days, from);
       const points = [];
@@ -284,13 +360,13 @@
       const base = points[0]?.[1];
       lineChart(el, [{ label: "NAV", color: COLORS[0], points, fill: true }], {
         fmt: (v) => "₹" + (v >= 1000 ? v.toFixed(0) : v.toFixed(v >= 100 ? 1 : 2)),
-        tipFmt: (v) => `₹${v.toFixed(4)} (${pct(v / base - 1, true)})`,
+        tipFmt: (v) => `₹${v.toFixed(4)} (${pct(v / base - 1, true)})`, quiet,
       });
     };
     const ranges = $(".js-ranges");
     if (ranges) rangeButtons(ranges, "5Y", draw);
     draw(5);
-    let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => draw(currentYears(ranges)), 150); });
+    let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => draw(currentYears(ranges), true), 150); });
   }
   const currentYears = (ranges) => {
     const b = ranges && $$("button", ranges).find((x) => x.getAttribute("aria-pressed") === "true");
@@ -301,9 +377,17 @@
     const input = h("input", { type: "number", inputmode: "numeric", value, class: "form-control", ...attrs });
     return [h("div", { class: "field" }, h("label", { class: "form-label w-100" }, label, input)), input];
   }
-  function dateField(label, value, min, max) {
-    const input = h("input", { type: "month", value: value.slice(0, 7), min: min.slice(0, 7), max: max.slice(0, 7), class: "form-control" });
-    return [h("div", { class: "field" }, h("label", { class: "form-label w-100" }, label, input)), input];
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /** Month + year dropdowns. <input type="month"> is a plain text box in desktop Safari and Firefox, so it isn't used.
+   *  Returns [field, picker]; picker.value is "YYYY-MM" and picker.selects are the two <select>s. */
+  function monthField(label, value, min, max) {
+    const [vy, vm] = value.split("-").map(Number), y0 = +min.slice(0, 4), y1 = +max.slice(0, 4);
+    const month = h("select", { class: "form-select", "aria-label": `${label}: month` },
+      MONTHS.map((m, i) => h("option", { value: i + 1, selected: i + 1 === vm }, m)));
+    const year = h("select", { class: "form-select", "aria-label": `${label}: year` },
+      Array.from({ length: y1 - y0 + 1 }, (_, k) => y1 - k).map((y) => h("option", { value: y, selected: y === vy }, String(y))));
+    const field = h("div", { class: "field" }, h("span", { class: "form-label d-block" }, label), h("div", { class: "month-pick" }, month, year));
+    return [field, { get value() { return `${year.value}-${String(month.value).padStart(2, "0")}`; }, selects: [month, year] }];
   }
   const stat = (label, value, cls = "") => h("div", { class: "stat" }, h("div", { class: "label" }, label), h("div", { class: "value " + cls }, value));
   const monthToDay = (v) => isoToDay(v + "-01");
@@ -320,15 +404,21 @@
       }, label)));
     const [amtField, amt] = numberField("Monthly amount (₹)", 10000, { min: 100, step: 500 });
     const amtLabel = $("label", amtField);
-    const [startField, start] = dateField("Start month", dayToIso(defStart), dayToIso(first), dayToIso(last));
+    const [startField, start] = monthField("Start month", dayToIso(defStart), dayToIso(first), dayToIso(last));
     const out = h("div"), chart = h("div", { class: "chart" });
     el.replaceChildren(seg, h("div", { class: "form" }, amtField, startField), out, chart);
-    function run() {
-      const a = +amt.value, sd = start.value ? Math.max(first, monthToDay(start.value)) : defStart;
+    function run(quiet = false) {
+      const a = +amt.value;
       if (!(a > 0)) return;
+      const sd = Math.max(first, monthToDay(start.value));
+      if (!(sd < last)) {
+        swapStats(out, h("p", { class: "muted" }, `Pick a start month before ${fmtDay(last, { month: "short", year: "numeric" })}.`));
+        chart.replaceChildren();
+        return;
+      }
       const r = simulate(s, a, sd, { lumpSum: lump });
       const gain = r.value - r.invested;
-      out.replaceChildren(h("div", { class: "stats" },
+      swapStats(out, h("div", { class: "stats" },
         stat("Invested", inr(r.invested)),
         stat("Worth today", inr(r.value)),
         stat("Gain", inr(gain), gain >= 0 ? "good" : "bad"),
@@ -341,9 +431,10 @@
       lineChart(chart, [
         { label: "Value", color: COLORS[0], fill: true, points: r.path.map((p) => [p[0], p[1]]) },
         { label: "Invested", color: "var(--muted)", dash: "4 4", points: r.path.map((p) => [p[0], p[2]]) },
-      ], { fmt: shortInr, tipFmt: (v) => inr(v) });
+      ], { fmt: shortInr, tipFmt: (v) => inr(v), quiet });
     }
-    amt.addEventListener("input", run); start.addEventListener("change", run);
+    amt.addEventListener("input", () => run(true));
+    start.selects.forEach((sel) => sel.addEventListener("change", () => run()));
     run();
   }
 
@@ -364,7 +455,7 @@
       const lost = rd.value - rr.value;
       const name = byCode.get(+el.dataset.direct)?.name.replace(/ - Direct Growth$/, "") ?? "this fund";
       const text = `A ${inr(a)}/month SIP in ${name} for the last ${y} years: direct plan ${inr(rd.value)}, regular plan ${inr(rr.value)}. The regular plan cost ${inr(lost)}.`;
-      out.replaceChildren(
+      swapStats(out,
         h("div", { class: "stats" },
           stat("Direct plan", inr(rd.value)), stat("Regular plan", inr(rr.value)),
           stat("Cost of regular", inr(lost), lost > 0 ? "bad" : "good"),
@@ -391,32 +482,64 @@
   }
 
   // ------------------------------------------------------------------ compare page
+  // One-click starting points for an empty compare page: exact scheme names (Direct plan). A preset whose
+  // schemes can't all be found (renamed or merged) shows whatever is left, and is hidden below two.
+  const PRESETS = [
+    ["Flexi cap giants", ["Parag Parikh Flexi Cap Fund", "HDFC Flexi Cap Fund", "Kotak Flexi Cap Fund"]],
+    ["Small cap leaders", ["Nippon India Small Cap Fund", "SBI Small Cap Fund", "Axis Small Cap Fund"]],
+    ["Index vs active: large cap", ["UTI Nifty 50 Index Fund", "ICICI Prudential Large Cap Fund (erstwhile Bluechip Fund)", "SBI Large Cap Fund"]],
+    ["Index vs active: mid cap", ["Kotak Nifty Midcap 150 Index Fund", "HDFC Mid Cap Fund"]],
+  ];
+
   async function initCompare(el) {
-    const { byCode } = await loadFunds();
+    const { byCode, list } = await loadFunds();
     const params = new URLSearchParams(location.search);
     let codes = (params.get("f") || "").split(",").map(Number).filter((c) => byCode.has(c)).slice(0, 4);
     let years = 5, monthly = 10000;
     const chips = h("div", { class: "chips" }), ranges = h("div", { class: "ranges" }), chart = h("div", { class: "chart" });
     const [amtField, amt] = numberField("Monthly SIP for the table (₹)", monthly, { min: 100, step: 500 });
     const table = h("div", { class: "table-wrap" });
-    el.replaceChildren(chips, h("section", { class: "card" }, h("div", { class: "chart-head" }, h("h2", {}, "Growth of ₹100"), ranges), chart),
-      h("section", { class: "card" }, h("h2", {}, "Returns and SIP results"), h("div", { class: "form" }, amtField), table));
+    const presets = h("div", { class: "presets" });
+    const chartCard = h("section", { class: "card" }, h("div", { class: "chart-head" }, h("h2", {}, "Growth of ₹100"), ranges), chart);
+    const tableCard = h("section", { class: "card" }, h("h2", {}, "Returns and SIP results"), h("div", { class: "form" }, amtField), table);
+    el.replaceChildren(chips, presets, chartCard, tableCard);
     rangeButtons(ranges, "5Y", (y) => { years = y; draw(); });
-    amt.addEventListener("input", () => { monthly = +amt.value; draw(); });
-    initSearch($(".js-search"), (f) => { if (!codes.includes(f.code) && codes.length < 4) { codes.push(f.code); sync(); } });
+    amt.addEventListener("input", () => { monthly = +amt.value; draw(true); });
+    const searchBox = $(".js-search");
+    const note = h("p", { class: "muted small mt-2 mb-0", "aria-live": "polite" });
+    searchBox.append(note);
+    initSearch(searchBox, (f) => {
+      if (codes.includes(f.code)) { note.textContent = `${f.name} is already in the comparison.`; return; }
+      if (codes.length >= 4) { note.textContent = "You can compare up to four funds. Remove one to add another."; return; }
+      note.textContent = "";
+      codes.push(f.code); sync(f.code);
+    });
 
-    function sync() {
+    // Presets: resolve each query to its best Direct-plan match.
+    const byName = new Map(list.map((f) => [f.name, f.code]));
+    const resolve = (names) => names.map((n) => byName.get(`${n} - Direct Growth`)).filter(Boolean);
+    presets.append(h("div", { class: "presets-head" }, h("span", { class: "eyebrow" }, "Try a matchup")),
+      h("div", { class: "presets-grid" }, PRESETS.map(([title, qs]) => {
+        const picks = resolve(qs);
+        if (picks.length < 2) return null;
+        return h("button", { type: "button", class: "preset", onclick: () => { codes = picks.slice(0, 4); sync(...codes); } },
+          h("strong", {}, title), h("span", {}, picks.map((c) => byCode.get(c).name.replace(/ - Direct.*$/, "").replace(/ \(erstwhile.*\)/, "").replace(/ Fund$/, "")).join(" vs ")));
+      })));
+
+    function sync(...added) {
       const url = new URL(location.href);
       if (codes.length) url.searchParams.set("f", codes.join(",")); else url.searchParams.delete("f");
       history.replaceState(null, "", url);
-      chips.replaceChildren(...codes.map((c, i) => h("span", { class: "chip" }, h("i", { style: `background:${COLORS[i]}` }),
+      chips.replaceChildren(...codes.map((c, i) => h("span", { class: "chip" + (added.includes(c) ? " pop" : "") }, h("i", { style: `background:${COLORS[i]}` }),
         h("a", { href: fundUrl(byCode.get(c)) }, byCode.get(c).name),
         h("button", { type: "button", "aria-label": "Remove", onclick: () => { codes = codes.filter((x) => x !== c); sync(); } }, "×"))));
+      const empty = !codes.length;
+      presets.hidden = !empty; chartCard.hidden = empty; tableCard.hidden = empty;
       draw();
     }
 
-    async function draw() {
-      if (!codes.length) { chart.replaceChildren(h("p", { class: "muted" }, "Search above to add funds.")); table.replaceChildren(); return; }
+    async function draw(quiet = false) {
+      if (!codes.length) { chart.replaceChildren(); table.replaceChildren(); return; }
       const all = await Promise.all(codes.map(loadNav));
       const last = Math.min(...all.map((s) => s.days[s.days.length - 1]));
       const common = Math.max(...all.map((s) => s.days[0]));
@@ -426,18 +549,20 @@
         for (let j = i0; j < s.days.length && s.days[j] <= last; j++) pts.push([s.days[j], (100 * s.navs[j]) / base]);
         return { label: byCode.get(codes[i]).name, color: COLORS[i], points: pts };
       });
-      lineChart(chart, series, { fmt: (v) => "₹" + v.toFixed(0), tipFmt: (v) => "₹" + v.toFixed(1) });
+      lineChart(chart, series, { fmt: (v) => "₹" + v.toFixed(0), tipFmt: (v) => "₹" + v.toFixed(1), quiet });
       const sipYears = years ?? Math.floor((last - common) / 365.25);
       const sipStart = Math.max(common, yearsAgo(last, Math.max(1, sipYears)));
       const head = h("tr", {}, h("th", {}, "Fund"), ...["1Y", "3Y", "5Y", "10Y"].map((t) => h("th", { class: "num" }, t)),
         h("th", { class: "num" }, `SIP since ${fmtDay(sipStart, { month: "short", year: "numeric" })}`), h("th", { class: "num" }, "SIP XIRR"));
       const rows = codes.map((c, i) => {
         const f = byCode.get(c), r = simulate(all[i], monthly, sipStart, { endDay: last });
-        return h("tr", {}, h("td", {}, h("span", { style: `color:${COLORS[i]}` }, "● "), h("a", { href: fundUrl(f) }, f.name)),
+        return h("tr", { style: `--i:${i}` }, h("td", {}, h("span", { style: `color:${COLORS[i]}` }, "● "), h("a", { href: fundUrl(f) }, f.name)),
           ...[f.r1, f.r3, f.r5, f.r10].map((x) => h("td", { class: "num" }, pct(x))),
           h("td", { class: "num" }, inr(r.value)), h("td", { class: "num" }, r.span >= 365 ? pct(r.xirr) : "–"));
       });
-      table.replaceChildren(h("table", { class: "table table-hover align-middle mb-0" }, h("thead", {}, head), h("tbody", {}, rows)));
+      const prev = new Map($$("tbody td.num", table).map((td, k) => [k, td.textContent]));
+      table.replaceChildren(h("table", { class: "table table-hover align-middle mb-0" + (quiet ? "" : " rows-in") }, h("thead", {}, head), h("tbody", {}, rows)));
+      if (quiet) $$("tbody td.num", table).forEach((td, k) => { if (prev.get(k) !== td.textContent) roll(td, td.textContent, prev.get(k), 400); });
     }
     sync();
   }
@@ -592,7 +717,60 @@
     panel.addEventListener("keydown", (e) => { if (e.key === "Escape") toggle(false); });
   }
 
+  // ------------------------------------------------------------------ page motion
+  // Scroll reveals, cursor spotlight on cards, press ripples and count-ups. All skipped for reduced motion.
+  function initMotion() {
+    if (REDUCE) return;
+    document.documentElement.classList.add("motion");
+
+    // Reveal blocks as they scroll in, staggered among siblings.
+    const targets = $$("main .card, main .kpi, main .banner, main .section-head, main .stats-row, main .pills, main .hero > *, main > h1, main > .lead");
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      e.target.classList.add("in"); io.unobserve(e.target);
+    }), { rootMargin: "0px 0px -6% 0px" });
+    const order = new Map();
+    for (const el of targets) {
+      const n = order.get(el.parentNode) ?? 0; order.set(el.parentNode, n + 1);
+      el.style.setProperty("--d", `${Math.min(n, 6) * 70}ms`);
+      el.classList.add("reveal"); io.observe(el);
+    }
+
+    // Headline numbers count up the first time they appear.
+    for (const el of $$(".kpi-value, .banner-big, .stat-big")) {
+      const to = el.textContent.trim();
+      if (NUM_RE.test(to)) whenVisible(el, () => roll(el, to, null, 1100));
+    }
+
+    // Spotlight that follows the cursor across cards (pointer devices only).
+    if (matchMedia("(hover: hover)").matches) {
+      let raf = 0, last = null;
+      addEventListener("pointermove", (e) => {
+        last = e;
+        raf ||= requestAnimationFrame(() => {
+          raf = 0;
+          const card = last.target.closest?.(".card, .kpi, .stat, .preset");
+          if (!card) return;
+          const r = card.getBoundingClientRect();
+          card.style.setProperty("--mx", `${last.clientX - r.left}px`);
+          card.style.setProperty("--my", `${last.clientY - r.top}px`);
+        });
+      }, { passive: true });
+    }
+
+    // Ripple from the press point on buttons, chips and range toggles.
+    addEventListener("pointerdown", (e) => {
+      const el = e.target.closest?.(".btn, .seg button, .ranges button, .chip, .pill, .preset, .chat-fab, .nav-link");
+      if (!el || e.button > 0) return;
+      const r = el.getBoundingClientRect(), size = Math.max(r.width, r.height) * 2.2;
+      const dot = h("span", { class: "ripple", style: `width:${size}px;height:${size}px;left:${e.clientX - r.left - size / 2}px;top:${e.clientY - r.top - size / 2}px` });
+      el.append(dot);
+      dot.addEventListener("animationend", () => dot.remove());
+    }, { passive: true });
+  }
+
   // ------------------------------------------------------------------ boot
+  initMotion();
   if (PAGE.agent) initChat();
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });
   if (PAGE.page === "compare") guard(initCompare)($(".js-compare"));

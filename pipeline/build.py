@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import re
 import shutil
@@ -226,6 +227,13 @@ class Renderer:
         self.site_url = site_url.rstrip("/") if site_url else None
         self.as_of = as_of
         self.layout = (WEB_DIR / "layout.html").read_text()
+        # Cache-busting tag for CSS/JS URLs: GitHub Pages caches files for 10 minutes, and an old app.js
+        # paired with new HTML (or the reverse) breaks pages right after a deploy.
+        digest = hashlib.sha256()
+        for f in sorted((WEB_DIR / "static").rglob("*")):
+            if f.is_file():
+                digest.update(f.read_bytes())
+        self.version = digest.hexdigest()[:10]
 
     def url(self, path: str) -> str:
         return self.base + path.lstrip("/")
@@ -241,6 +249,7 @@ class Renderer:
             "{{description}}": esc(description),
             "{{canonical}}": canonical,
             "{{base}}": esc(self.base),
+            "{{v}}": self.version,
             "{{site_name}}": esc(SITE_NAME),
             "{{contact}}": esc(CONTACT_EMAIL),
             "{{as_of}}": self.as_of.strftime("%d %b %Y"),
