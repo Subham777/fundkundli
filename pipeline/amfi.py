@@ -83,6 +83,25 @@ def parse_amfi_date(s: str) -> dt.date | None:
         return None
 
 
+_KEEP_UPPER = {"SBI", "HDFC", "ICICI", "UTI", "LIC", "DSP", "IDFC", "HSBC", "PGIM", "ITI", "JM", "BOI", "ETF", "ETFS",
+               "ELSS", "PSU", "ESG", "BSE", "NSE", "US", "FOF", "IT", "MNC", "IDCW", "AMC", "CPSE", "WOC", "NJ", "SIP",
+               "MF", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII"}
+
+
+def tidy_case(name: str) -> str:
+    """'SBI SMALL CAP FUND' -> 'SBI Small Cap Fund'. Names already in mixed case are left alone."""
+    letters = [c for c in name if c.isalpha()]
+    if not letters or sum(c.isupper() for c in letters) / len(letters) < 0.9:
+        return name
+
+    def word(w: str) -> str:
+        if re.sub(r"[^A-Za-z]", "", w).upper() in _KEEP_UPPER:
+            return w.upper()
+        return "-".join(part[:1].upper() + part[1:].lower() for part in w.split("-"))
+
+    return " ".join(word(w) for w in name.split(" "))
+
+
 def clean(s: str) -> str:
     return _SPACES.sub(" ", s.replace("’", "'")).strip()
 
@@ -150,7 +169,7 @@ def parse_latest(text: str) -> list[Scheme]:
         isin = next((i for i in (isin1, isin2) if i and i != "-"), None)
         schemes.append(Scheme(
             code=int(code),
-            name=clean(name),
+            name=tidy_case(clean(name)),
             amc=amc,
             structure=structure,
             asset_class=asset,

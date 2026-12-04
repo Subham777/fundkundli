@@ -75,3 +75,10 @@ def test_helpers():
     assert inr(12345678) == "₹1,23,45,678" and inr(999) == "₹999" and inr(100000) == "₹1,00,000"
     assert slugify("Axis ELSS Tax Saver Fund - Direct Growth") == "axis-elss-tax-saver-fund-direct-growth"
     assert Fund  # imported for type use in other tests
+
+
+def test_tidy_case():
+    assert amfi.tidy_case("SBI SMALL CAP FUND") == "SBI Small Cap Fund"
+    assert amfi.tidy_case("BANK OF INDIA LARGE & MID CAP FUND") == "Bank Of India Large & Mid Cap Fund"
+    assert amfi.tidy_case("HDFC NIFTY PRIVATE BANK ETF") == "HDFC Nifty Private Bank ETF"
+    assert amfi.tidy_case("Parag Parikh Flexi Cap Fund") == "Parag Parikh Flexi Cap Fund"  # mixed case untouched

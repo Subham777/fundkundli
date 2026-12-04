@@ -27,12 +27,13 @@ import duckdb
 
 from pipeline import amfi
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
-from pipeline.series import add_years, clean_series, sip, trailing_return
+from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 DIST = ROOT / "dist"
 SITE_NAME = "Fund Kundli"
+CONTACT_EMAIL = "fundkundli@gmail.com"
 ACTIVE_DAYS = 7
 NAV_SCALE = 10_000
 PERIODS = (1, 3, 5, 10)
@@ -50,6 +51,7 @@ class Fund:
     ranks: dict[int, tuple[int, int]] = field(default_factory=dict)
     sip5: float | None = None
     sip5_invested: float | None = None
+    change1d: float | None = None
     cleaned: dict = field(default_factory=dict)
 
     @property
@@ -180,6 +182,8 @@ def analyse(funds: dict[int, Fund], parquet: Path, nav_dir: Path, as_of: dt.date
         stats["funds"] += 1
         f.cleaned = {"spikes": rep.spikes_removed, "splits": [(d.isoformat(), k) for d, k in rep.splits_adjusted]}
         f.start = dates[0]
+        if len(navs) > 1 and (dates[-1] - dates[-2]).days <= MAX_GAP_DAYS:
+            f.change1d = navs[-1] / navs[-2] - 1
         f.returns = {y: trailing_return(dates, navs, y) for y in PERIODS}
         if dates[0] <= sip_start + dt.timedelta(days=MAX_SIP_GAP):
             r = sip(dates, navs, SIP_MONTHLY, sip_start, end=as_of)
@@ -217,10 +221,17 @@ def direct_regular_gap(funds: dict[int, Fund], years: int = 5) -> dict | None:
 
 # ---------------------------------------------------------------- rendering
 
-def pct(x: float | None, signed: bool = False) -> str:
+def pct(x: float | None, signed: bool = False, digits: int = 1) -> str:
     if x is None:
         return "–"
-    return f"{x * 100:+.1f}%" if signed else f"{x * 100:.1f}%"
+    return f"{x * 100:+.{digits}f}%" if signed else f"{x * 100:.{digits}f}%"
+
+
+def tone(x: float | None) -> str:
+    """CSS class for a return: green up, red down."""
+    if x is None:
+        return ""
+    return "up" if x > 0 else "down" if x < 0 else ""
 
 
 def inr(x: float | None) -> str:
@@ -263,6 +274,7 @@ class Renderer:
             "{{canonical}}": canonical,
             "{{base}}": esc(self.base),
             "{{site_name}}": esc(SITE_NAME),
+            "{{contact}}": esc(CONTACT_EMAIL),
             "{{as_of}}": self.as_of.strftime("%d %b %Y"),
             "{{page_data}}": esc(json.dumps(data)),
             "{{head_extra}}": self.head_extra(),
@@ -302,7 +314,7 @@ GitHub's privacy statement</a>.</p>
 <p>Fund data comes from the Association of Mutual Funds in India (AMFI). We do not collect data about your
 investments.</p>
 <h2>Contact</h2>
-<p>Questions about this policy: open an issue on the project's GitHub page.</p>"""
+<p>Questions about this policy: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p>"""
         return self.page("privacy/", f"Privacy policy | {SITE_NAME}", f"How {SITE_NAME} handles your data.", body, "privacy")
 
     def about(self, n_funds: int) -> str:
@@ -325,20 +337,25 @@ split are adjusted so returns reflect the investment, not the number of units.</
 </ul>
 <h2>Not investment advice</h2>
 <p>{SITE_NAME} is an independent project, not affiliated with AMFI, SEBI or any fund house, and not a SEBI-registered
-adviser. Past returns do not predict future returns. Talk to a registered adviser before you invest.</p>"""
+adviser. Past returns do not predict future returns. Talk to a registered adviser before you invest.</p>
+<h2>Contact</h2>
+<p>Found a wrong number, or want a feature? Write to <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p>"""
         return self.page("about/", f"About {SITE_NAME}", f"How {SITE_NAME} calculates fund returns and where the data comes from.",
                          body, "about")
 
-    def returns_table(self, f: Fund) -> str:
-        rows = []
+    # ------------------------------------------------------------ shared bits
+
+    def chip(self, text: str, cls: str = "") -> str:
+        return f"<span class='chip {cls}'>{esc(text)}</span>"
+
+    def kpi_tiles(self, f: Fund) -> str:
+        tiles = []
         for y in PERIODS:
-            r = f.returns.get(y)
-            rank = f.ranks.get(y)
-            rank_txt = f"{rank[0]} of {rank[1]}" if rank else "–"
-            rows.append(f"<tr><th>{y} year{'s' if y > 1 else ''}</th><td class='num'>{pct(r)}</td>"
-                        f"<td class='num muted'>{rank_txt}</td></tr>")
-        return ("<table class='returns'><thead><tr><th>Period</th><th class='num'>Per year</th>"
-                "<th class='num'>Category rank</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>")
+            r, rank = f.returns.get(y), f.ranks.get(y)
+            sub = f"Rank {rank[0]} of {rank[1]}" if rank else "Not enough history"
+            tiles.append(f"<div class='col-6 col-md-3'><div class='kpi h-100'><div class='kpi-label'>{y}Y return</div>"
+                         f"<div class='kpi-value {tone(r)}'>{pct(r)}</div><div class='kpi-sub'>{sub}</div></div></div>")
+        return "<div class='row g-3 kpis'>" + "".join(tiles) + "</div>"
 
     def fund_page(self, f: Fund, funds: dict[int, Fund]) -> str:
         s = f.s
@@ -353,43 +370,53 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
                            f"regular plan <strong>{pct(gap[1])}</strong>. ")
             other = "direct" if s.plan == "Regular" else "regular"
             pair_html = f"""
-<section class="card pair" id="direct-vs-regular">
-  <h2>Direct vs regular plan</h2>
-  <p>{gap_txt}Both plans hold the same investments. The regular plan pays a commission to the distributor every
-  year, taken out of your returns.</p>
-  <p><a href="{self.url(f'fund/{pair.slug}/')}">See the {other} plan →</a></p>
+<section class="card glow-card" id="direct-vs-regular">
+  <div class="card-head"><h2>Direct vs regular</h2><a class="link-arrow" href="{self.url(f'fund/{pair.slug}/')}">See the {other} plan</a></div>
+  <p class="muted">{gap_txt}Both plans hold the same investments. The regular plan pays the distributor a commission
+  every year, taken out of your returns.</p>
   <div class="js-dvr" data-direct="{d.s.code}" data-regular="{r.s.code}"></div>
 </section>"""
-        cleaned = ""
-        if f.cleaned.get("splits"):
-            cleaned = ("<p class='muted small'>Earlier NAVs are adjusted for unit splits on "
-                       + ", ".join(f"{d} ({k}-for-1)" for d, k in f.cleaned["splits"]) + ".</p>")
-        since = ""
+        notes = []
         if f.start and f.start > dt.date(2013, 1, 15):
-            since = f"<p class='muted small'>NAV history starts {f.start.strftime('%d %b %Y')}.</p>"
-        sip_txt = ""
+            notes.append(f"NAV history starts {f.start:%d %b %Y}.")
+        if f.cleaned.get("splits"):
+            notes.append("Earlier NAVs are adjusted for unit splits on "
+                         + ", ".join(f"{d} ({k}-for-1)" for d, k in f.cleaned["splits"]) + ".")
+        notes_html = f"<p class='note'>{' '.join(notes)}</p>" if notes else ""
+        change = ""
+        if f.change1d is not None:
+            change = f"<span class='delta {tone(f.change1d)}'>{pct(f.change1d, signed=True, digits=2)} today</span>"
+        sip_html = ""
         if f.sip5 is not None:
-            sip_txt = (f"<p class='lead'>{inr(SIP_MONTHLY)} a month in this fund for the last {SIP_YEARS} years "
-                       f"({inr(f.sip5_invested)} invested) would be worth <strong>{inr(f.sip5)}</strong> today.</p>")
+            sip_html = f"""
+<section class="card banner">
+  <div class="banner-label">{inr(SIP_MONTHLY)}/month for the last {SIP_YEARS} years</div>
+  <div class="banner-row"><span class="banner-big grad">{inr(f.sip5)}</span>
+  <span class="muted">from {inr(f.sip5_invested)} invested</span></div>
+</section>"""
+        chips = "".join(self.chip(t) for t in (s.amc, s.category, f"{s.plan} plan" if s.plan else "Single plan"))
         body = f"""
-<nav class="crumbs"><a href="{self.url('')}">Home</a> › <a href="{self.url(f'category/{f.cat_slug}/')}">{esc(s.category)}</a></nav>
-<header class="fund-head">
+<nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span><a href="{self.url(f'category/{f.cat_slug}/')}">{esc(s.category)}</a></nav>
+<header class="fund-hero">
+  <div class="chips">{chips}</div>
   <h1>{esc(f.name)}</h1>
-  <p class="muted">{esc(s.amc)} · {esc(s.asset_class)} · {esc(s.category)}</p>
-  <p class="nav-now"><span class="big">₹{s.nav:,.4f}</span> <span class="muted">NAV on {s.nav_date.strftime('%d %b %Y')}</span></p>
-  {sip_txt}
+  <div class="nav-line"><span class="nav-big mono">₹{s.nav:,.4f}</span>{change}
+  <span class="muted small">NAV · {s.nav_date:%d %b %Y}</span></div>
+  {self.kpi_tiles(f)}
 </header>
+{sip_html}
 <section class="card">
-  <div class="chart-head"><h2>NAV history</h2><div class="ranges js-ranges"></div></div>
+  <div class="card-head"><h2>NAV history</h2><div class="ranges js-ranges"></div></div>
   <div class="js-chart chart" data-code="{s.code}"></div>
-  {since}{cleaned}
+  {notes_html}
 </section>
-<section class="card"><h2>Returns</h2>{self.returns_table(f)}
-  <p class="muted small">Returns over 1 year are yearly averages (CAGR). Ranks compare {esc(s.plan or 'single-plan').lower()}
-  plans in the same category.</p></section>
-<section class="card"><h2>SIP calculator</h2><div class="js-sip" data-code="{s.code}"></div></section>
+<section class="card"><div class="card-head"><h2>SIP calculator</h2></div><div class="js-sip" data-code="{s.code}"></div></section>
 {pair_html}
-<p><a class="button" href="{self.url(f'compare/?f={s.code}')}">Compare with other funds</a></p>
+<section class="cta d-flex justify-content-between align-items-center flex-wrap gap-3">
+  <div><h2>How does it stack up?</h2><p class="muted">Put it next to up to three other funds.</p></div>
+  <a class="btn btn-grad btn-lg" href="{self.url(f'compare/?f={s.code}')}">Compare funds</a>
+</section>
+<p class="note">Returns over 1 year are yearly averages (CAGR). Ranks compare {esc(s.plan or 'single-plan').lower()} plans in the same category.</p>
 """
         title = f"{f.name}: NAV, returns and SIP calculator"
         r1, r5 = f.returns.get(1), f.returns.get(5)
@@ -403,67 +430,124 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         shown = [f for f in members if f.s.plan != "Regular"]
         shown.sort(key=lambda f: (f.returns.get(5) is None, -(f.returns.get(5) or 0), -(f.returns.get(3) or 0)))
         rows = "".join(
-            f"<tr><td><a href='{self.url(f'fund/{f.slug}/')}'>{esc(f.name)}</a></td>"
-            + "".join(f"<td class='num'>{pct(f.returns.get(y))}</td>" for y in PERIODS)
+            f"<tr><td class='num muted'>{i}</td><td><a href='{self.url(f'fund/{f.slug}/')}'>{esc(f.name)}</a>"
+            f"<div class='sub'>{esc(f.s.amc)}</div></td>"
+            + "".join(f"<td class='num {tone(f.returns.get(y))}'>{pct(f.returns.get(y))}</td>" for y in PERIODS)
             + f"<td class='num'>{inr(f.sip5)}</td></tr>"
-            for f in shown)
+            for i, f in enumerate(shown, 1))
         body = f"""
-<nav class="crumbs"><a href="{self.url('')}">Home</a> › {esc(first.asset_class)}</nav>
-<h1>{esc(first.category)} funds</h1>
-<p class="lead">{len(shown)} direct and single-plan funds, sorted by 5-year return. The last column shows what
-{inr(SIP_MONTHLY)} a month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) would be worth today.</p>
-<input class="filter js-filter" type="search" placeholder="Filter this list" aria-label="Filter funds">
-<div class="table-wrap"><table class="rank js-sortable"><thead><tr><th>Fund</th>
+<nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span>{esc(first.asset_class)}</nav>
+<header class="page-head">
+  <div class="chips">{self.chip(first.asset_class)}{self.chip(f"{len(shown)} funds")}</div>
+  <h1>{esc(first.category)} <span class="grad">funds</span></h1>
+  <p class="lead">Direct and single-plan funds ranked by 5-year return. The last column is what
+  {inr(SIP_MONTHLY)}/month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) is worth today.</p>
+</header>
+<input class="form-control filter js-filter" type="search" placeholder="Filter by fund or fund house" aria-label="Filter funds">
+<div class="table-wrap"><table class="table table-hover align-middle mb-0 rank js-sortable"><thead><tr><th class='num'>#</th><th>Fund</th>
 {''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
-<p class="muted small">Past returns do not predict future returns. Click a column to sort.</p>"""
+<p class="note">Past returns do not predict future returns. Click a column to sort.</p>"""
         title = f"{first.category} mutual funds ranked by returns ({self.as_of:%b %Y})"
         desc = f"All {len(shown)} {first.category} funds in India ranked by 1, 3, 5 and 10-year returns, from AMFI data."
         return self.page(f"category/{slug}/", title, desc, body, "category")
 
-    def home(self, categories: dict[str, list[Fund]], gap: dict | None, n_funds: int) -> str:
+    def home(self, categories: dict[str, list[Fund]], gap: dict | None, funds: dict[int, Fund]) -> str:
+        n_funds = len(funds)
         by_asset: dict[str, list[tuple[str, list[Fund]]]] = defaultdict(list)
         for slug, members in categories.items():
             by_asset[members[0].s.asset_class].append((slug, members))
         order = ["Equity", "Hybrid", "Debt", "Index Fund", "ETF", "Fund of Funds", "Solution Oriented", "Other"]
         blocks = []
         for asset in sorted(by_asset, key=lambda a: order.index(a) if a in order else 99):
-            links = "".join(f"<li><a href='{self.url(f'category/{slug}/')}'>{esc(m[0].s.category)}</a> "
-                            f"<span class='muted'>{len(m)}</span></li>"
+            links = "".join(f"<a class='pill' href='{self.url(f'category/{slug}/')}'>{esc(m[0].s.category)}"
+                            f"<span>{len(m)}</span></a>"
                             for slug, m in sorted(by_asset[asset], key=lambda x: x[1][0].s.category))
-            blocks.append(f"<div class='cat-block'><h3>{esc(asset)}</h3><ul>{links}</ul></div>")
+            blocks.append(f"<div class='col-lg-6'><div class='card cat-card h-100'><h3>{esc(asset)}</h3>"
+                          f"<div class='pills'>{links}</div></div></div>")
+
+        by_name = {f.name.lower(): f for f in funds.values()}
+        popular = [by_name.get(n) for n in (
+            "parag parikh flexi cap fund - direct growth", "hdfc mid cap fund - direct growth",
+            "sbi small cap fund - direct growth", "uti nifty 50 index fund - direct growth",
+            "nippon india small cap fund - direct growth", "icici prudential large cap fund - direct growth")]
+        popular_html = "".join(f"<a class='pill' href='{self.url(f'fund/{f.slug}/')}'>{esc(f.s.name)}</a>"
+                               for f in popular if f)
+
+        leaders = []
+        for cat in ("Large Cap Fund", "Flexi Cap Fund", "Mid Cap Fund", "Small Cap Fund", "ELSS (Tax Saver)", "Value Fund"):
+            pool = [f for f in funds.values() if f.s.asset_class == "Equity" and f.s.category == cat
+                    and f.s.plan == "Direct" and f.returns.get(5) is not None]
+            if pool:
+                top = max(pool, key=lambda f: f.returns[5])
+                leaders.append(f"""<div class="col"><a class="leader h-100" href="{self.url(f'fund/{top.slug}/')}">
+  <div class="leader-cat">{esc(cat)}</div><div class="leader-name">{esc(top.s.name)}</div>
+  <div class="leader-ret {tone(top.returns[5])}">{pct(top.returns[5])}<span> / yr over 5Y</span></div></a></div>""")
+
+        gap_value = f"{gap['median'] * 100:.2f}%" if gap else "–"
         gap_html = ""
         if gap:
             gap_html = f"""
-<section class="card highlight">
-  <h2>Regular plans cost you more than you think</h2>
-  <p>Across {gap['pairs']} equity, hybrid and index funds, the regular plan returned a median
-  <strong>{gap['median'] * 100:.2f}% a year less</strong> than the direct plan of the same fund over the last
-  {gap['years']} years. Over decades that adds up to lakhs.</p>
-  <p>Search for your fund to see exactly how much.</p>
+<section class="card glow-card split">
+ <div class="row align-items-center g-4">
+  <div class="col-lg-8">
+    <div class="eyebrow">The hidden cost</div>
+    <h2 class="big-h2">Regular plans quietly cost you <span class="grad">{gap_value} a year</span></h2>
+    <p class="muted">Across {gap['pairs']} equity, hybrid and index funds, that's the median gap between the regular and
+    direct plan of the same fund over {gap['years']} years. On a long SIP, it adds up to lakhs. Open any fund to see your number.</p>
+  </div>
+  <div class="col-lg-4 gap-visual" aria-hidden="true"><div class="ring"><span class="mono">{gap_value}</span><small>per year</small></div></div>
+ </div>
 </section>"""
+        icon = {
+            "sip": '<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg>',
+            "cost": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h8M8 13h8M12 9c2 0 3 1 3 2s-1 2-3 2l3 4"/></svg>',
+            "compare": '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+        }
         body = f"""
 <section class="hero">
-  <h1>Check any Indian mutual fund in seconds</h1>
-  <p class="lead">Returns, SIP results and the true cost of regular plans for {n_funds:,} funds, from official
-  AMFI data. Free, no sign-up.</p>
-  <div class="search js-search"><input type="search" placeholder="Search a fund, e.g. Parag Parikh Flexi Cap"
-    aria-label="Search funds" autocomplete="off"><ul class="results" role="listbox"></ul></div>
+  <div class="eyebrow live"><span class="dot"></span>Live · NAVs updated {self.as_of:%d %b %Y}</div>
+  <h1>Every Indian mutual fund,<br><span class="grad">decoded.</span></h1>
+  <p class="lead">Real returns, SIP results and the true cost of regular plans for {n_funds:,} funds. Built on
+  official AMFI data. Free, no sign-up.</p>
+  <div class="search js-search"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input class="form-control form-control-lg" type="search" placeholder="Search any fund, e.g. Parag Parikh Flexi Cap" aria-label="Search funds" autocomplete="off">
+    <kbd>/</kbd><ul class="results" role="listbox"></ul></div>
+  <div class="popular"><span class="muted small">Popular</span>{popular_html}</div>
+  <div class="stats-row">
+    <div><span class="mono stat-big">{n_funds:,}</span><span class="muted small">funds tracked</span></div>
+    <div><span class="mono stat-big">{self.as_of.year - 2013}+ yrs</span><span class="muted small">of daily NAVs</span></div>
+    <div><span class="mono stat-big">{gap_value}</span><span class="muted small">yearly cost of regular plans</span></div>
+  </div>
+</section>
+<section class="row g-3 features">
+  <div class="col-md-4"><div class="card feature h-100"><div class="f-icon">{icon['sip']}</div><h3>SIP calculator on real NAVs</h3>
+    <p class="muted">Pick any start month and amount. See what you'd have today and your XIRR, computed from every actual NAV.</p></div></div>
+  <div class="col-md-4"><div class="card feature h-100"><div class="f-icon">{icon['cost']}</div><h3>The cost of regular plans</h3>
+    <p class="muted">Same fund, same holdings, different fees. See exactly how much commission your SIP is paying.</p></div></div>
+  <div class="col-md-4"><a class="card feature h-100" href="{self.url('compare/')}"><div class="f-icon">{icon['compare']}</div><h3>Compare side by side</h3>
+    <p class="muted">Up to four funds on one chart and one table, from the same start date.</p></a></div>
 </section>
 {gap_html}
-<section><h2>Browse by category</h2><div class="cats">{''.join(blocks)}</div></section>
-<section class="card"><h2>Compare funds side by side</h2>
-<p>Put up to four funds on one chart and see what the same SIP would have earned in each.</p>
-<p><a class="button" href="{self.url('compare/')}">Compare funds</a></p></section>"""
+<section>
+  <div class="section-head"><h2>Category leaders</h2><span class="muted small">Best 5-year return, direct plans</span></div>
+  <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3 mt-1 leaders">{''.join(leaders)}</div>
+</section>
+<section>
+  <div class="section-head"><h2>Browse every category</h2></div>
+  <div class="row g-3 cats">{''.join(blocks)}</div>
+</section>"""
         return self.page("", f"{SITE_NAME}: returns, SIP calculator and direct vs regular for every Indian mutual fund",
                          f"Free analysis of {n_funds:,} Indian mutual funds from official AMFI NAV data.", body, "home")
 
     def compare(self) -> str:
         body = """
-<h1>Compare mutual funds</h1>
-<p class="lead">Add up to four funds. The chart shows ₹100 invested at the start of the period.</p>
-<div class="search js-search" data-mode="add"><input type="search" placeholder="Add a fund" aria-label="Add a fund"
-  autocomplete="off"><ul class="results" role="listbox"></ul></div>
+<header class="page-head">
+  <h1>Compare <span class="grad">funds</span></h1>
+  <p class="lead">Add up to four funds. The chart shows how ₹100 grew in each from the same start date.</p>
+</header>
+<div class="search js-search" data-mode="add"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+  <input class="form-control form-control-lg" type="search" placeholder="Add a fund" aria-label="Add a fund" autocomplete="off"><ul class="results" role="listbox"></ul></div>
 <div class="js-compare"></div>"""
         return self.page("compare/", f"Compare mutual funds | {SITE_NAME}",
                          "Compare returns and SIP results of Indian mutual funds side by side.", body, "compare")
@@ -511,7 +595,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None) -> None:
         write(DIST / "fund" / f.slug / "index.html", r.fund_page(f, funds))
     for slug, members in categories.items():
         write(DIST / "category" / slug / "index.html", r.category_page(slug, members))
-    write(DIST / "index.html", r.home(categories, gap, len(funds)))
+    write(DIST / "index.html", r.home(categories, gap, funds))
     write(DIST / "compare" / "index.html", r.compare())
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))

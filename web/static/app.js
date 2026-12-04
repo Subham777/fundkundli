@@ -168,11 +168,22 @@
       for (let i = 0; i < s.points.length; i += step) d += (d ? "L" : "M") + X(s.points[i][0]).toFixed(1) + "," + Y(s.points[i][1]).toFixed(1);
       const last = s.points[s.points.length - 1];
       d += "L" + X(last[0]).toFixed(1) + "," + Y(last[1]).toFixed(1);
-      root.append(svg("path", { d, class: "line", stroke: s.color, "stroke-dasharray": s.dash || "" }));
+      if (s.fill) {
+        // Gradient area under the line, fading to transparent.
+        const id = "g" + Math.random().toString(36).slice(2, 8);
+        const grad = svg("linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+        grad.append(svg("stop", { offset: "0", style: `stop-color:${s.color};stop-opacity:.32` }),
+          svg("stop", { offset: "1", style: `stop-color:${s.color};stop-opacity:0` }));
+        const defs = svg("defs"); defs.append(grad); root.append(defs);
+        const first = s.points[0];
+        root.append(svg("path", { d: `${d}L${X(last[0]).toFixed(1)},${H - pad.b}L${X(first[0]).toFixed(1)},${H - pad.b}Z`, style: `fill:url(#${id})` }));
+      }
+      root.append(svg("path", { d, class: "line" + (s.dash ? "" : " glow"), style: `stroke:${s.color};color:${s.color}`, "stroke-dasharray": s.dash || "" }));
     }
     for (const s of series) s.xs = Int32Array.from(s.points, (p) => p[0]);
     const hover = svg("line", { y1: pad.t, y2: H - pad.b, class: "hover", visibility: "hidden" });
     root.append(hover);
+    const dots = series.map((s) => { const c = svg("circle", { r: 4.5, class: "hover-dot", visibility: "hidden", style: `fill:${s.color}` }); root.append(c); return c; });
     container.append(root);
     const tip = h("div", { class: "tip", hidden: true });
     container.append(tip);
@@ -192,6 +203,11 @@
       if (!rows.length) return;
       const at = rows[0][1][0];
       hover.setAttribute("x1", X(at)); hover.setAttribute("x2", X(at)); hover.setAttribute("visibility", "visible");
+      series.forEach((s, k) => {
+        const row = rows.find((r) => r[0] === s);
+        if (!row) { dots[k].setAttribute("visibility", "hidden"); return; }
+        dots[k].setAttribute("cx", X(row[1][0])); dots[k].setAttribute("cy", Y(row[1][1])); dots[k].setAttribute("visibility", "visible");
+      });
       tip.replaceChildren(h("div", { class: "muted" }, fmtDay(at)),
         ...rows.map(([s, p]) => h("div", {}, series.length > 1 ? h("span", { style: `color:${s.color}` }, "● ") : null,
           (series.length > 1 ? s.label + ": " : "") + tipFmt(p[1], s, p))));
@@ -202,7 +218,7 @@
     };
     root.addEventListener("mousemove", move);
     root.addEventListener("touchmove", move, { passive: true });
-    root.addEventListener("mouseleave", () => { hover.setAttribute("visibility", "hidden"); tip.hidden = true; });
+    root.addEventListener("mouseleave", () => { hover.setAttribute("visibility", "hidden"); dots.forEach((c) => c.setAttribute("visibility", "hidden")); tip.hidden = true; });
   }
 
   const RANGES = [["1Y", 1], ["3Y", 3], ["5Y", 5], ["10Y", 10], ["Max", null]];
@@ -266,7 +282,7 @@
       const points = [];
       for (let i = i0; i < s.days.length; i++) points.push([s.days[i], s.navs[i]]);
       const base = points[0]?.[1];
-      lineChart(el, [{ label: "NAV", color: COLORS[0], points }], {
+      lineChart(el, [{ label: "NAV", color: COLORS[0], points, fill: true }], {
         fmt: (v) => "₹" + (v >= 1000 ? v.toFixed(0) : v.toFixed(v >= 100 ? 1 : 2)),
         tipFmt: (v) => `₹${v.toFixed(4)} (${pct(v / base - 1, true)})`,
       });
@@ -282,12 +298,12 @@
   };
 
   function numberField(label, value, attrs = {}) {
-    const input = h("input", { type: "number", inputmode: "numeric", value, ...attrs });
-    return [h("div", { class: "field" }, h("label", {}, label, input)), input];
+    const input = h("input", { type: "number", inputmode: "numeric", value, class: "form-control", ...attrs });
+    return [h("div", { class: "field" }, h("label", { class: "form-label w-100" }, label, input)), input];
   }
   function dateField(label, value, min, max) {
-    const input = h("input", { type: "month", value: value.slice(0, 7), min: min.slice(0, 7), max: max.slice(0, 7) });
-    return [h("div", { class: "field" }, h("label", {}, label, input)), input];
+    const input = h("input", { type: "month", value: value.slice(0, 7), min: min.slice(0, 7), max: max.slice(0, 7), class: "form-control" });
+    return [h("div", { class: "field" }, h("label", { class: "form-label w-100" }, label, input)), input];
   }
   const stat = (label, value, cls = "") => h("div", { class: "stat" }, h("div", { class: "label" }, label), h("div", { class: "value " + cls }, value));
   const monthToDay = (v) => isoToDay(v + "-01");
@@ -323,7 +339,7 @@
           ? `One-time investment on ${fmtDay(sd)}, valued on ${fmtDay(r.endDay)}.`
           : `${r.installments} monthly instalments from ${fmtDay(sd)} to ${fmtDay(r.endDay)}. Each buys at the first NAV on or after the SIP date.`));
       lineChart(chart, [
-        { label: "Value", color: COLORS[0], points: r.path.map((p) => [p[0], p[1]]) },
+        { label: "Value", color: COLORS[0], fill: true, points: r.path.map((p) => [p[0], p[1]]) },
         { label: "Invested", color: "var(--muted)", dash: "4 4", points: r.path.map((p) => [p[0], p[2]]) },
       ], { fmt: shortInr, tipFmt: (v) => inr(v) });
     }
@@ -363,7 +379,7 @@
   }
 
   function shareButton(text) {
-    const btn = h("button", { class: "button share", type: "button" }, "Share this result");
+    const btn = h("button", { class: "btn btn-grad share", type: "button" }, "Share this result");
     btn.addEventListener("click", async () => {
       const data = { title: document.title, text, url: location.href.split("#")[0] + "#direct-vs-regular" };
       try {
@@ -421,7 +437,7 @@
           ...[f.r1, f.r3, f.r5, f.r10].map((x) => h("td", { class: "num" }, pct(x))),
           h("td", { class: "num" }, inr(r.value)), h("td", { class: "num" }, r.span >= 365 ? pct(r.xirr) : "–"));
       });
-      table.replaceChildren(h("table", {}, h("thead", {}, head), h("tbody", {}, rows)));
+      table.replaceChildren(h("table", { class: "table table-hover align-middle mb-0" }, h("thead", {}, head), h("tbody", {}, rows)));
     }
     sync();
   }
@@ -447,9 +463,18 @@
     const rows = $$(".js-sortable tbody tr");
     input.addEventListener("input", () => {
       const q = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      for (const r of rows) r.hidden = !q.every((t) => r.cells[0].textContent.toLowerCase().includes(t));
+      for (const r of rows) {
+        const name = (r.querySelector("a")?.closest("td") ?? r.cells[0]).textContent.toLowerCase();  // fund name + fund house
+        r.hidden = !q.every((t) => name.includes(t));
+      }
     });
   }
+
+  // "/" focuses the search box, as on most modern sites.
+  addEventListener("keydown", (e) => {
+    const input = $(".js-search input");
+    if (e.key === "/" && input && document.activeElement?.tagName !== "INPUT") { e.preventDefault(); input.focus(); }
+  });
 
   // ------------------------------------------------------------------ boot
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });
