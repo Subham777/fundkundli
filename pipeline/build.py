@@ -12,6 +12,7 @@ Usage:  python -m pipeline.build [--base /] [--site-url https://example.com]
 from __future__ import annotations
 
 import argparse
+import bisect
 import datetime as dt
 import hashlib
 import html
@@ -228,6 +229,36 @@ def ter_peers(funds: dict[int, Fund]) -> None:
         if f.ter is not None and len(xs) >= 5:
             n = len(xs) - 1
             f.ter_peer = (statistics.median(xs), sum(x > f.ter for x in xs) / n, sum(x < f.ter for x in xs) / n)
+
+
+HERO_YEARS = 10
+
+
+def hero_sip(funds: dict[int, Fund], series, as_of: dt.date) -> dict | None:
+    """The home page's picture: ₹10,000 a month for 10 years in the biggest flexi cap fund (direct plan), month by
+    month, with the same buying rules as series.sip()."""
+    pool = [f for f in funds.values() if f.s.category == "Flexi Cap Fund" and f.s.plan == "Direct"
+            and f.returns.get(HERO_YEARS) is not None]
+    if not pool:
+        return None
+    f = max(pool, key=lambda f: (f.aum or 0, f.returns[HERO_YEARS]))
+    dates, navs = series(f.s.code)
+    start = add_years(as_of, -HERO_YEARS).replace(day=1)
+    result = sip(dates, navs, SIP_MONTHLY, start, end=as_of)
+    if result.installments < HERO_YEARS * 12 - 2 or result.xirr is None:
+        return None
+    points, units, invested = [], 0.0, 0.0
+    y, m = start.year, start.month
+    while (day := dt.date(y, m, 1)) <= as_of:
+        i = bisect.bisect_left(dates, day)
+        if i < len(dates) and (dates[i] - day).days <= MAX_GAP_DAYS:
+            units += SIP_MONTHLY / navs[i]
+            invested += SIP_MONTHLY
+            points.append((day, units * navs[i], invested))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    points.append((as_of, result.value, result.invested))
+    return {"fund": f, "start": start, "years": HERO_YEARS, "value": result.value, "invested": result.invested,
+            "xirr": result.xirr, "points": points}
 
 
 def direct_regular_gap(funds: dict[int, Fund], years: int = 5) -> dict | None:
@@ -616,39 +647,92 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
         return self.page(f"category/{slug}/", title, desc, body, "category")
 
     def home(self, categories: dict[str, list[Fund]], gap: dict | None, funds: dict[int, Fund],
-             guides: list | None = None, calcs: list[Calculator] | None = None, lists: list[BestList] | None = None) -> str:
+             guides: list | None = None, calcs: list[Calculator] | None = None, lists: list[BestList] | None = None,
+             issue=None, versus: list[Versus] | None = None, hero: dict | None = None) -> str:
         n_funds = len(funds)
-        by_asset: dict[str, list[tuple[str, list[Fund]]]] = defaultdict(list)
-        for slug, members in categories.items():
-            by_asset[members[0].s.asset_class].append((slug, members))
-        order = ["Equity", "Hybrid", "Debt", "Index Fund", "ETF", "Fund of Funds", "Solution Oriented", "Other"]
-        blocks = []
-        for asset in sorted(by_asset, key=lambda a: order.index(a) if a in order else 99):
-            links = "".join(f"<a class='pill' href='{self.url(f'category/{slug}/')}'>{esc(m[0].s.category)}"
-                            f"<span>{len(m)}</span></a>"
-                            for slug, m in sorted(by_asset[asset], key=lambda x: x[1][0].s.category))
-            blocks.append(f"<div class='col-lg-6'><div class='card cat-card h-100'><h3>{esc(asset)}</h3>"
-                          f"<div class='pills'>{links}</div></div></div>")
+        gap_value = f"{gap['median'] * 100:.2f}%" if gap else "–"
+        fy_end = financial_year(self.as_of)[1]
 
+        # ---- hero: search on the left, a real SIP result on the right
         by_name = {f.name.lower(): f for f in funds.values()}
         popular = [by_name.get(n) for n in (
             "parag parikh flexi cap fund - direct growth", "hdfc mid cap fund - direct growth",
             "sbi small cap fund - direct growth", "uti nifty 50 index fund - direct growth",
-            "nippon india small cap fund - direct growth", "icici prudential large cap fund - direct growth")]
+            "nippon india small cap fund - direct growth")]
         popular_html = "".join(f"<a class='pill' href='{self.url(f'fund/{f.slug}/')}'>{esc(f.s.name)}</a>"
                                for f in popular if f)
+        hero_card = self.hero_card(hero) if hero else ""
 
-        leaders = []
-        for cat in ("Large Cap Fund", "Flexi Cap Fund", "Mid Cap Fund", "Small Cap Fund", "ELSS (Tax Saver)", "Value Fund"):
-            pool = [f for f in funds.values() if f.s.asset_class == "Equity" and f.s.category == cat
-                    and f.s.plan == "Direct" and f.returns.get(5) is not None]
-            if pool:
-                top = max(pool, key=lambda f: f.returns[5])
-                leaders.append(f"""<div class="col"><a class="leader h-100" href="{self.url(f'fund/{top.slug}/')}">
-  <div class="leader-cat">{esc(cat)}</div><div class="leader-name">{esc(top.s.name)}</div>
-  <div class="leader-ret {tone(top.returns[5])}">{pct(top.returns[5])}<span> / yr over 5Y</span></div></a></div>""")
+        # ---- this week, by category (from the newsletter's numbers)
+        pulse = ""
+        moves = getattr(issue, "moves", None) or {}
+        if moves:
+            items = "".join(f"<span class='pulse-item'>{esc(k)} <b class='{tone(v)}'>{pct(v, signed=True, digits=2)}</b></span>"
+                            for k, v in moves.items())
+            pulse = (f"<section class='pulse' aria-label='This week by category'><span class='pulse-label'>This week</span>"
+                     f"<div class='pulse-track'><div class='pulse-items'>{items}<span aria-hidden='true' class='pulse-dup'>{items}</span></div></div>"
+                     f"<a class='pulse-more' href='{self.url('newsletter/')}'>Weekly email</a></section>")
 
-        gap_value = f"{gap['median'] * 100:.2f}%" if gap else "–"
+        # ---- headline numbers
+        aum_total = sum(f.aum for f in funds.values() if f.aum and f.s.plan != "Regular")
+        aum_txt = f"₹{aum_total / 100_000:.0f} lakh Cr" if aum_total > 100_000 else crore(aum_total) if aum_total else None
+        stats = [(f"{n_funds:,}", "funds, every one open-ended scheme"), (f"{self.as_of.year - 2013}+ yrs", "of daily NAVs, cleaned")]
+        if aum_txt:
+            stats.append((aum_txt, f"of investors' money, {esc(self.short_quarter())}"))
+        stats.append((gap_value, "a year: what regular plans cost"))
+        stats_html = "".join(f"<div><span class='mono stat-big'>{v}</span><span class='muted small'>{t}</span></div>"
+                             for v, t in stats)
+
+        # ---- tools
+        h2h = ""
+        if versus:
+            v = next((x for x in versus if x.slug == "hdfc-flexi-cap-fund-vs-parag-parikh-flexi-cap-fund"), versus[0])
+            P = 5 if v.a.fund.returns.get(5) is not None and v.b.fund.returns.get(5) is not None else 3
+            h2h = f"""
+  <a class="tool tool-h2h" href="{self.url(f'compare/{v.slug}/')}">
+    <div class="tool-top"><span class="tool-tag">Head to head</span><span class="tool-count">{len(versus)} matchups</span></div>
+    <h3>Which fund is better? Two at a time.</h3>
+    <div class="mini-vs" aria-hidden="true">
+      <div><span>{esc(v.a.name)}</span><b class="mono">{pct(v.a.fund.returns[P])}</b></div>
+      <i>vs</i>
+      <div><span>{esc(v.b.name)}</span><b class="mono">{pct(v.b.fund.returns[P])}</b></div>
+    </div>
+    <p class="muted">{P}-year returns, then rolling returns, calendar years, worst falls and the same SIP in both.</p>
+  </a>"""
+        calc_chips = "".join(f"<span>{esc(c.name.replace(' calculator', ''))}</span>" for c in (calcs or []))
+        tools = f"""
+<section class="tools">
+  <div class="section-head"><h2>Tools that use <span class="grad">your</span> numbers</h2></div>
+  <div class="tool-grid">
+  <a class="tool tool-wide" href="{self.url('portfolio/')}">
+    <div class="tool-top"><span class="tool-tag">Portfolio check-up</span><span class="tool-count">Private: runs in your browser</span></div>
+    <h3>Drop in your CAS. See what your funds really earned.</h3>
+    <div class="mini-portfolio" aria-hidden="true">
+      <div class="mp-row"><span>XIRR</span><i style="--w:72%"></i></div>
+      <div class="mp-row"><span>Commission</span><i class="warn" style="--w:34%"></i></div>
+      <div class="mp-row"><span>Overlap</span><i class="warn" style="--w:48%"></i></div>
+      <div class="mp-row"><span>Laggards</span><i style="--w:22%"></i></div>
+    </div>
+    <p class="muted">Your real yearly return, what regular plans cost you in rupees, where the money sits and red flags.</p>
+    <span class="btn btn-grad">Start the check-up</span>
+  </a>
+  <a class="tool tool-tax" href="{self.url('capital-gains/')}">
+    <div class="tool-top"><span class="tool-tag">Capital gains</span><span class="tool-new">New</span></div>
+    <h3>₹1.25 lakh of gains is tax-free this year. Use it.</h3>
+    <div class="mini-tax" aria-hidden="true"><b class="mono">₹1,25,000</b><span>tax-free allowance, {self.fy_short()}</span>
+      <div class="mini-bar"><i></i></div><small>Book it before {fy_end:%d %b %Y}</small></div>
+    <p class="muted">Gains booked this year, the tax on them, and exactly which units to sell to harvest the rest.</p>
+  </a>
+  {h2h}
+  <a class="tool tool-calc" href="{self.url('calculators/')}">
+    <div class="tool-top"><span class="tool-tag">Calculators</span><span class="tool-count">Checked against real funds</span></div>
+    <h3>Plan a SIP, a goal or a monthly income.</h3>
+    <div class="mini-chips" aria-hidden="true">{calc_chips}</div>
+    <p class="muted">Every assumed return is shown next to what real funds in each category actually delivered.</p>
+  </a>
+  </div>
+</section>"""
+
         gap_html = ""
         if gap:
             gap_html = f"""
@@ -663,6 +747,55 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
   <div class="col-lg-4 gap-visual" aria-hidden="true"><div class="ring"><span class="mono">{gap_value}</span><small>per year</small></div></div>
  </div>
 </section>"""
+
+        # ---- leaders and best lists
+        leaders = []
+        for cat in ("Large Cap Fund", "Flexi Cap Fund", "Mid Cap Fund", "Small Cap Fund", "ELSS (Tax Saver)", "Value Fund"):
+            best = next((b for b in (lists or []) if b.category == cat and b.asset == "Equity"), None)
+            pool = [f for f in funds.values() if f.s.asset_class == "Equity" and f.s.category == cat
+                    and f.s.plan == "Direct" and f.returns.get(5) is not None]
+            if pool:
+                top = max(pool, key=lambda f: f.returns[5])
+                href = self.url(f"best/{best.slug}/") if best else self.url(f"fund/{top.slug}/")
+                leaders.append(f"""<div class="col"><a class="leader h-100" href="{href}">
+  <div class="leader-cat">{esc(cat)}</div><div class="leader-name">{esc(top.s.name)}</div>
+  <div class="leader-ret {tone(top.returns[5])}">{pct(top.returns[5])}<span> / yr over 5Y</span></div></a></div>""")
+        best_pills = "".join(f"<a class='pill' href='{self.url(f'best/{b.slug}/')}'>{esc(b.name)}</a>"
+                             for b in (lists or []) if b.asset in ("Equity", "Hybrid"))
+        leaders_html = f"""
+<section>
+  <div class="section-head"><h2>Category leaders</h2><a class="link-arrow" href="{self.url('best/')}">Top 10 in every category</a></div>
+  <p class="muted">The best 5-year return among direct plans, recalculated every night.</p>
+  <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3 mt-1 leaders">{''.join(leaders)}</div>
+  <div class="pills mt-3">{best_pills}</div>
+</section>"""
+
+        vs_html = ""
+        if versus:
+            picks = [v for v in versus if v.category in ("Flexi Cap Fund", "Small Cap Fund", "Mid Cap Fund", "Large Cap Fund")
+                     and {v.a.fund.s.amc, v.b.fund.s.amc} & {"PPFAS Mutual Fund", "HDFC Mutual Fund", "SBI Mutual Fund",
+                                                             "ICICI Prudential Mutual Fund", "Nippon India Mutual Fund"}][:10]
+            vs_html = f"""
+<section>
+  <div class="section-head"><h2>Popular head-to-heads</h2><a class="link-arrow" href="{self.url('compare/')}">All {len(versus)}</a></div>
+  {self.versus_links(picks)}
+</section>"""
+
+        trust = """
+<section class="trust">
+  <div class="section-head"><h2>Why people trust the numbers</h2></div>
+  <div class="trust-grid">
+    <div><b>Official AMFI data</b><p class="muted">Every NAV since 2013 from the industry body, cleaned of data-entry
+    errors and unit splits, refreshed every night.</p></div>
+    <div><b>Nothing is sponsored</b><p class="muted">No fund house pays for a ranking. Every list is a formula on the data,
+    written on the page.</p></div>
+    <div><b>Private by design</b><p class="muted">Statements are read inside your browser. No sign-up, no app, nothing
+    uploaded.</p></div>
+    <div><b>Shows its working</b><p class="muted">Returns, ranks and calculators explain how they're worked out, so you
+    can check them.</p></div>
+  </div>
+</section>"""
+
         guides_html = ""
         if guides:
             cards = "".join(f"<div class='col-md-6 col-lg-4'><a class='card feature h-100' "
@@ -674,71 +807,48 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
   <div class="section-head"><h2>Learn from the data</h2><a class="link-arrow" href="{self.url('guides/')}">All guides</a></div>
   <div class="row g-3 mt-1">{cards}</div>
 </section>"""
-        best_html = ""
-        if lists:
-            pills = "".join(f"<a class='pill' href='{self.url(f'best/{b.slug}/')}'>{esc(b.name)}</a>"
-                            for b in lists if b.asset in ("Equity", "Hybrid"))
-            best_html = f"""
-<section>
-  <div class="section-head"><h2>Best funds by category</h2><a class="link-arrow" href="{self.url('best/')}">All lists</a></div>
-  <p class="muted">The top 10 of each category by trailing return, refreshed every night.</p>
-  <div class="pills">{pills}</div>
-</section>"""
-        calcs_html = ""
-        if calcs:
-            cards = "".join(f"<div class='col-sm-6 col-lg'><a class='card feature h-100' href='{self.url(f'calculators/{c.slug}/')}'>"
-                            f"<h3>{esc(c.name)}</h3><p class='muted'>{esc(c.lead)}</p></a></div>" for c in calcs)
-            calcs_html = f"""
-<section>
-  <div class="section-head"><h2>Calculators</h2><a class="link-arrow" href="{self.url('calculators/')}">All calculators</a></div>
-  <div class="row g-3 mt-1">{cards}</div>
-</section>"""
-        icon = {
-            "sip": '<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg>',
-            "cost": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h8M8 13h8M12 9c2 0 3 1 3 2s-1 2-3 2l3 4"/></svg>',
-            "compare": '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
-        }
+
+        # ---- every category, the big groups open
+        by_asset: dict[str, list[tuple[str, list[Fund]]]] = defaultdict(list)
+        for slug, members in categories.items():
+            by_asset[members[0].s.asset_class].append((slug, members))
+        order = ["Equity", "Hybrid", "Debt", "Index Fund", "ETF", "Fund of Funds", "Solution Oriented", "Other"]
+        blocks = []
+        for asset in sorted(by_asset, key=lambda a: order.index(a) if a in order else 99):
+            links = "".join(f"<a class='pill' href='{self.url(f'category/{slug}/')}'>{esc(m[0].s.category)}"
+                            f"<span>{len(m)}</span></a>"
+                            for slug, m in sorted(by_asset[asset], key=lambda x: x[1][0].s.category))
+            n = sum(len(m) for _, m in by_asset[asset])
+            blocks.append(f"<details class='cat-group'{' open' if asset in ('Equity', 'Hybrid') else ''}>"
+                          f"<summary><span>{esc(asset)}</span><span class='muted small'>{n:,} funds</span></summary>"
+                          f"<div class='pills'>{links}</div></details>")
+
         body = f"""
-<section class="hero">
+<section class="hero hero-split">
+ <div class="hero-copy">
   <div class="eyebrow live"><span class="dot"></span>Live · NAVs updated {self.as_of:%d %b %Y}</div>
-  <h1>Every Indian mutual fund,<br><span class="grad">decoded.</span></h1>
-  <p class="lead">Real returns, SIP results and the true cost of regular plans for {n_funds:,} funds. Built on
-  official AMFI data. Free, no sign-up.</p>
+  <h1>Every Indian mutual&nbsp;fund, <span class="grad">decoded.</span></h1>
+  <p class="lead">Real returns, costs and SIP results for {n_funds:,} funds, from official AMFI data. Check your own
+  portfolio and capital gains in your browser. Free, no sign-up.</p>
   <div class="search js-search"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
     <input class="form-control form-control-lg" type="search" placeholder="Search any fund, e.g. Parag Parikh Flexi Cap" aria-label="Search funds" autocomplete="off">
     <kbd data-nosnippet>/</kbd><ul class="results" role="listbox"></ul></div>
   <div class="popular"><span class="muted small">Popular</span>{popular_html}</div>
-  <div class="stats-row">
-    <div><span class="mono stat-big">{n_funds:,}</span><span class="muted small">funds tracked</span></div>
-    <div><span class="mono stat-big">{self.as_of.year - 2013}+ yrs</span><span class="muted small">of daily NAVs</span></div>
-    <div><span class="mono stat-big">{gap_value}</span><span class="muted small">yearly cost of regular plans</span></div>
-  </div>
+ </div>
+ {hero_card}
 </section>
-<section class="row g-3 features">
-  <div class="col-md-4"><div class="card feature h-100"><div class="f-icon">{icon['sip']}</div><h3>SIP calculator on real NAVs</h3>
-    <p class="muted">Pick any start month and amount. See what you'd have today and your XIRR, computed from every actual NAV.</p></div></div>
-  <div class="col-md-4"><div class="card feature h-100"><div class="f-icon">{icon['cost']}</div><h3>The cost of regular plans</h3>
-    <p class="muted">Same fund, same holdings, different fees. See exactly how much commission your SIP is paying.</p></div></div>
-  <div class="col-md-4"><a class="card feature h-100" href="{self.url('compare/')}"><div class="f-icon">{icon['compare']}</div><h3>Compare side by side</h3>
-    <p class="muted">Up to four funds on one chart and one table, from the same start date.</p></a></div>
-</section>
+{pulse}
+<section class="stats-row stats-wide">{stats_html}</section>
+{tools}
 {gap_html}
-<section class="cta d-flex justify-content-between align-items-center flex-wrap gap-3">
-  <div><h2>Check your own portfolio</h2><p class="muted">Import your CAS and see your XIRR, what regular plans cost you,
-  and red flags. Runs in your browser; nothing is uploaded.</p></div>
-  <a class="btn btn-grad btn-lg" href="{self.url('portfolio/')}">Start the check-up</a>
-</section>
-{best_html}
+{leaders_html}
+{vs_html}
+{trust}
 {self.subscribe_form("home")}
-{calcs_html}
 {guides_html}
 <section>
-  <div class="section-head"><h2>Category leaders</h2><span class="muted small">Best 5-year return, direct plans</span></div>
-  <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3 mt-1 leaders">{''.join(leaders)}</div>
-</section>
-<section>
   <div class="section-head"><h2>Browse every category</h2></div>
-  <div class="row g-3 cats">{''.join(blocks)}</div>
+  <div class="cat-groups">{''.join(blocks)}</div>
 </section>"""
         home = (self.site_url or "") + self.url("")
         # Site name and logo for Google results: WebSite gives the name (and the one-word spelling people type),
@@ -751,7 +861,42 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
         ]).replace("</", "<\\/")
         body += f'\n<script type="application/ld+json">{site_schema}</script>'
         return self.page("", f"{SITE_NAME}: returns, SIP calculator and direct vs regular for every Indian mutual fund",
-                         f"Free analysis of {n_funds:,} Indian mutual funds from official AMFI NAV data.", body, "home")
+                         f"Free analysis of {n_funds:,} Indian mutual funds from official AMFI NAV data: returns, "
+                         "expense ratios, SIP results, comparisons, a portfolio check-up and capital gains.", body, "home")
+
+    def fy_short(self) -> str:
+        return f"FY {fy_label(self.as_of)}"
+
+    def hero_card(self, hero: dict) -> str:
+        """A real result as the hero's picture: ₹10,000 a month in a well-known fund for 10 years, drawn as an SVG."""
+        f, pts = hero["fund"], hero["points"]
+        w, h, pad = 420, 170, 6
+        top = max(p[1] for p in pts) * 1.04
+        x = lambda i: pad + (w - 2 * pad) * i / (len(pts) - 1)  # noqa: E731
+        y = lambda v: h - pad - (h - 2 * pad) * v / top  # noqa: E731
+        value = " ".join(f"{x(i):.1f},{y(p[1]):.1f}" for i, p in enumerate(pts))
+        invested = " ".join(f"{x(i):.1f},{y(p[2]):.1f}" for i, p in enumerate(pts))
+        area = f"M{x(0):.1f},{h - pad} L" + value.replace(" ", " L") + f" L{x(len(pts) - 1):.1f},{h - pad} Z"
+        gain = hero["value"] / hero["invested"]
+        return f"""
+ <a class="hero-card" href="{self.url(f'fund/{f.slug}/')}" aria-label="{esc(f.name)}: SIP result">
+  <div class="hc-head"><span class="eyebrow">Real result, not a projection</span><span class="hc-years mono">{hero['years']}Y</span></div>
+  <div class="hc-title">{inr(SIP_MONTHLY)} a month in <strong>{esc(f.s.name)}</strong> since {hero['start']:%b %Y}</div>
+  <div class="hc-nums">
+    <div><span class="muted small">Worth today</span><b class="mono grad">{inr(hero['value'])}</b></div>
+    <div><span class="muted small">Invested</span><b class="mono">{inr(hero['invested'])}</b></div>
+    <div><span class="muted small">XIRR</span><b class="mono up">{pct(hero['xirr'])}</b></div>
+  </div>
+  <svg class="hc-chart" viewBox="0 0 {w} {h}" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="hcfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity=".35"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></linearGradient>
+    <linearGradient id="hcline" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset=".6" stop-color="#818cf8"/><stop offset="1" stop-color="#c084fc"/></linearGradient></defs>
+    <path class="hc-area" d="{area}" fill="url(#hcfill)"/>
+    <polyline class="hc-invested" points="{invested}" fill="none"/>
+    <polyline class="hc-value" points="{value}" fill="none" stroke="url(#hcline)" pathLength="1"/>
+  </svg>
+  <div class="hc-foot"><span><i class="lg-value"></i>Value</span><span><i class="lg-invested"></i>Invested</span>
+  <span class="muted">{gain:.1f}x your money · from every actual NAV</span></div>
+ </a>"""
 
     def guide_page(self, g, guides: list) -> str:
         others = "".join(f"<div class='col-md-6'><a class='card feature h-100' href='{self.url(f'guides/{o.slug}/')}'>"
@@ -1531,7 +1676,6 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
         write(DIST / "calculators" / c.slug / "index.html", r.calculator_page(c, calcs))
     write(DIST / "calculators" / "index.html", r.calculators_index(calcs))
     print(f"best lists: {len(lists)}, calculators: {len(calcs)}")
-    write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists))
     write(DIST / "compare" / "index.html", r.compare(versus))
     write(DIST / "portfolio" / "index.html", r.portfolio())
     write(DIST / "capital-gains" / "index.html", r.gains_page())
@@ -1541,6 +1685,8 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                     "See the gains you've booked this year and how much you can still book tax-free before 31 March.")]
                 + [(g.title, f"guides/{g.slug}/", g.summary) for g in guides])
     issue = build_newsletter(funds, lists, gap, as_of, parquet, r.url, features)
+    hero = hero_sip(funds, nav_file_reader(DIST / "data" / "nav"), as_of)
+    write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists, issue, versus, hero))
     write(DIST / "newsletter" / "index.html", r.newsletter_page(issue))
     if issue and site_url:
         write(DIST / "newsletter" / "latest" / "email.html", email_html(issue, r.site_url, r.url))

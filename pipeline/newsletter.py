@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import statistics
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import duckdb
@@ -33,6 +33,7 @@ class Issue:
     subject: str
     preview: str
     sections: list[tuple[str, str]]   # (heading, inner HTML using only tags the email renderer styles)
+    moves: dict[str, float] = field(default_factory=dict)   # category label -> median one-week return
 
 
 def week_returns(parquet: Path, codes: list[int], as_of: dt.date) -> dict[int, float]:
@@ -118,7 +119,7 @@ def build_issue(funds: dict, lists: list, gap: dict | None, as_of: dt.date, parq
     move_txt = ", ".join(f"{k.lower() if k != 'ELSS' else k} {pct(v, signed=True)}" for k, v in ranked)
     subject = f"Fund Kundli weekly: {move_txt}" if move_txt else "Fund Kundli weekly"
     preview = f"How {len(week):,} mutual funds moved in the week to {as_of:%d %b %Y}, and the category leaders."
-    return Issue(as_of, subject, preview, sections)
+    return Issue(as_of, subject, preview, sections, moves)
 
 
 # ---------------------------------------------------------------- email HTML
