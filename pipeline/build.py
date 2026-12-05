@@ -1130,7 +1130,7 @@ def main(argv: list[str] | None = None) -> None:
         p.error("--adsense must look like ca-pub-1234567890123456")
     if args.agent_url and not re.fullmatch(r"https://[\w.-]+(/[\w./-]*)?|http://127\.0\.0\.1:\d+/?", args.agent_url):
         p.error("--agent-url must be an https:// URL")
-    if args.newsletter_form and not re.fullmatch(r"https://[\w-]+\.sibforms\.com/serve/[\w-]+", args.newsletter_form):
+    if args.newsletter_form and not re.fullmatch(r"https://[\w-]+\.sibforms\.com/serve/[\w=-]+", args.newsletter_form):
         p.error("--newsletter-form must be a Brevo form URL like https://xxxx.sibforms.com/serve/MUIF...")
     build(args.base, args.site_url or None, args.adsense or None, args.agent_url or None, args.newsletter_form or None)
 
