@@ -671,7 +671,7 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
                             for k, v in moves.items())
             pulse = (f"<section class='pulse' aria-label='This week by category'><span class='pulse-label'>This week</span>"
                      f"<div class='pulse-track'><div class='pulse-items'>{items}<span aria-hidden='true' class='pulse-dup'>{items}</span></div></div>"
-                     f"<a class='pulse-more' href='{self.url('newsletter/')}'>Weekly email</a></section>")
+                     "</section>")
 
         # ---- headline numbers
         aum_total = sum(f.aum for f in funds.values() if f.aum and f.s.plan != "Regular")
