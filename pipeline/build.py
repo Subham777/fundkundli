@@ -499,6 +499,20 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         return self.page("about/", f"About {SITE_NAME}", f"How {SITE_NAME} calculates fund returns and where the data comes from.",
                          body, "about")
 
+    def contact(self) -> str:
+        body = f"""
+<h1>Contact us</h1>
+<p class="lead">Found a wrong number, want a feature, or have a question about the site? Write to us.</p>
+<div class="contact-card">
+  <div class="contact-label">Email</div>
+  <a class="contact-email" href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>
+  <div><a class="btn btn-grad" href="mailto:{CONTACT_EMAIL}?subject={SITE_NAME}">Email us</a></div>
+</div>
+<p class="text-muted mt-4">We read every message. We can't give personal investment
+advice: for that, talk to a SEBI-registered adviser.</p>"""
+        return self.page("contact/", f"Contact {SITE_NAME}", f"How to reach {SITE_NAME}: email {CONTACT_EMAIL}.",
+                         body, "contact")
+
     # ------------------------------------------------------------ shared bits
 
     def chip(self, text: str, cls: str = "") -> str:
@@ -1971,6 +1985,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     print(f"newsletter: {issue.subject if issue else 'skipped (not enough data)'}")
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))
+    write(DIST / "contact" / "index.html", r.contact())
     if adsense:
         # ads.txt must sit at the domain root, so ads need the site served at "/" on its own domain.
         write(DIST / "ads.txt", f"google.com, {adsense.removeprefix('ca-')}, DIRECT, f08c47fec0942fa0\n")
@@ -1978,7 +1993,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
         urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("capital-gains/"), r.url("newsletter/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
-                 r.url("privacy/")]
+                 r.url("contact/"), r.url("privacy/")]
                 + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
                 + [r.url(f"guides/{g.slug}/") for g in guides] + [r.url(f"compare/{v.slug}/") for v in versus])
         urls += [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]
