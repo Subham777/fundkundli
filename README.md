@@ -9,6 +9,9 @@ Search any of ~4,000 open-ended funds and see:
 - **Direct vs regular**: what the regular plan's commission has actually cost on the same SIP
 - **Compare** up to four funds on one chart and one table
 - **Category rankings** for every SEBI category, with what a ₹10,000/month SIP over 5 years became
+- **Capital gains and tax harvesting** (`/capital-gains/`): import a CAS to see gains booked this financial year, the
+  estimated tax, the ₹1.25 lakh allowance left and which units to sell to use it, all in the browser
+  (`web/static/gains.js`; tax rules in `pipeline/gains.py`, to be reviewed every Budget)
 - **Head-to-head pages** (`compare/<a>-vs-<b>/`) for ~200 popular pairs: calendar-year and rolling 3-year
   returns, worst fall, volatility and the same SIP in both (`pipeline/versus.py`)
 

@@ -31,6 +31,8 @@ from pipeline.best import TOP_N, BestList, best_lists, plural_name
 from pipeline.calculators import Calculator, build_calculators, calc_widget, category_rates
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
 from pipeline.fmt import esc, inr, pct, slugify, tone
+from pipeline.gains import RULES as TAX_RULES
+from pipeline.gains import financial_year, fy_label, tax_class
 from pipeline.newsletter import build_issue as build_newsletter
 from pipeline.newsletter import email_html, web_html
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
@@ -937,17 +939,7 @@ groups track different markets and can't be compared on return alone. Past retur
   <p class="muted">Use the Consolidated Account Statement (CAS) PDF from CAMS or KFintech. It lists every fund you
   hold, across all fund houses. The file is read inside your browser and never sent anywhere.</p>
   <div class="js-portfolio-import"></div>
-  <details class="howto">
-    <summary>How to get your CAS (free, takes 2 minutes)</summary>
-    <ol>
-      <li>Go to <a href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement" rel="nofollow noopener" target="_blank">CAMS → Consolidated Account Statement</a>
-      (or the CAS page on <a href="https://mfs.kfintech.com/investor/General/ConsolidatedAccountStatement" rel="nofollow noopener" target="_blank">KFintech</a>).</li>
-      <li>Choose <strong>Detailed</strong> (it includes transactions, needed for XIRR) and the period
-      <strong>Specific period</strong> from your first investment to today.</li>
-      <li>Enter the email registered with your folios and choose a password for the PDF.</li>
-      <li>The statement arrives by email in a few minutes. Open it here with that password.</li>
-    </ol>
-  </details>
+  {self.cas_howto()}
 </section>
 <section class="card">
   <div class="card-head"><h2>Or add funds by hand</h2></div>
@@ -955,6 +947,11 @@ groups track different markets and can't be compared on return alone. Past retur
     <input class="form-control" type="search" placeholder="Search a fund you hold" aria-label="Add a fund" autocomplete="off"><ul class="results" role="listbox"></ul></div>
 </section>
 <div class="js-portfolio"></div>
+<section class="cta d-flex justify-content-between align-items-center flex-wrap gap-3">
+  <div><h2>Capital gains and tax harvesting</h2><p class="muted">The same statement shows the gains you've booked this
+  year, the tax on them, and how much you can still book tax-free.</p></div>
+  <a class="btn btn-grad btn-lg" href="{self.url('capital-gains/')}">Check my capital gains</a>
+</section>
 {self.partner_box("Switch regular plans to direct", "If you hold regular plans, you can buy the direct plan of the same fund on these platforms and stop paying commission on new money.")}
 <article class="prose">
   <h2>What this check-up does</h2>
@@ -974,6 +971,7 @@ groups track different markets and can't be compared on return alone. Past retur
   <p class="note">This check-up is information, not investment advice. Past returns do not predict future returns.</p>
 </article>
 <script defer src="{self.url('static/cas.js')}?v={self.version}"></script>
+<script defer src="{self.url('static/casimport.js')}?v={self.version}"></script>
 <script defer src="{self.url('static/portfolio.js')}?v={self.version}"></script>"""
         return self.page("portfolio/", f"Mutual Fund Portfolio Analyser: XIRR, commission and overlap check | {SITE_NAME}",
                          "Free mutual fund portfolio check-up: import your CAMS or KFintech CAS and see XIRR, the "
@@ -1200,6 +1198,126 @@ end from {first:%b %Y} to {last:%b %Y}, the yearly return over the {ROLL_YEARS} 
                 f"same SIP in both, from official AMFI data updated {self.as_of:%d %b %Y}.")
         return self.page(f"compare/{v.slug}/", title, desc, body, "versus")
 
+    def cas_howto(self) -> str:
+        return """<details class="howto">
+    <summary>How to get your CAS (free, takes 2 minutes)</summary>
+    <ol>
+      <li>Go to <a href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement" rel="nofollow noopener" target="_blank">CAMS → Consolidated Account Statement</a>
+      (or the CAS page on <a href="https://mfs.kfintech.com/investor/General/ConsolidatedAccountStatement" rel="nofollow noopener" target="_blank">KFintech</a>).</li>
+      <li>Choose <strong>Detailed</strong> (it includes transactions, needed for XIRR and capital gains) and the period
+      <strong>Specific period</strong> from your first investment to today.</li>
+      <li>Enter the email registered with your folios and choose a password for the PDF.</li>
+      <li>The statement arrives by email in a few minutes. Open it here with that password.</li>
+    </ol>
+  </details>"""
+
+    def gains_page(self) -> str:
+        R, fy = TAX_RULES, fy_label(self.as_of)
+        fy_end = financial_year(self.as_of)[1]
+        ex, eq_lt, eq_st, o_lt = inr(R["exemption"]), pct(R["eqLtRate"]), pct(R["eqStRate"], digits=0), pct(R["otherLtRate"])
+        lakh = f"₹{R['exemption'] / 100_000:g} lakh"
+        saving = R["exemption"] * R["eqLtRate"] * (1 + R["cess"])
+        qa = [
+            (f"Are long-term gains up to {lakh} tax-free every year?",
+             f"Yes. In {fy} the first {ex} of long-term gains from equity funds and listed shares together is exempt; "
+             f"gains above it are taxed at {eq_lt} plus cess. The allowance is per person, per year, and an unused "
+             "part does not carry forward, which is why booking gains each year (tax-gain harvesting) saves tax."),
+            ("How is a SIP taxed?",
+             "Every SIP instalment is a separate purchase with its own date. When you sell, the oldest units go first, "
+             f"so instalments older than {R['eqLtMonths']} months are long-term and newer ones short-term. The table "
+             "above shows when your next instalments turn long-term."),
+            ("Is switching from a regular plan to a direct plan taxable?",
+             "Yes. A switch is a sale of the regular plan and a purchase of the direct plan, so any gain on the units "
+             "switched is taxed. Switching units that are already long-term, within the yearly allowance, keeps the "
+             "tax at zero."),
+            ("Can I buy the same fund back straight after selling?",
+             "Nothing in the Income-tax Act stops you buying back right away, and that is how gain harvesting works. "
+             f"The new units start a fresh {R['eqLtMonths']}-month holding period, and stamp duty of 0.005% applies "
+             "on the purchase."),
+            ("What is grandfathering?",
+             "Long-term gains on equity funds were tax-free until 31 January 2018. For units bought on or before that "
+             "day, the cost used for tax is the higher of what you paid and the NAV on 31 January 2018 (but not more "
+             "than the sale value), so gains made before then stay untaxed. The calculator applies this from the "
+             "NAV history."),
+            ("How are debt funds taxed now?",
+             "Debt funds that put more than 65% of their money in bonds and money-market instruments (\"specified "
+             "mutual funds\") bought on or after 1 April 2023 have no long-term rate: every gain is added to your "
+             f"income and taxed at your slab rate. Units bought before that turn long-term after "
+             f"{R['otherLtMonths']} months and are taxed at {o_lt}."),
+        ]
+        faq = "".join(f"<h3>{q}</h3><p>{a}</p>" for q, a in qa)
+        schema = json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in qa]})
+        body = f"""
+<header class="page-head">
+  <div class="chips">{self.chip("Free")}{self.chip(f"FY {fy} rules")}{self.chip("Private: nothing is uploaded")}</div>
+  <h1>Capital gains <span class="grad">& tax harvesting</span></h1>
+  <p class="lead">Import your CAS and see the mutual fund gains you've booked in {fy}, the tax on them, how much of
+  the {lakh} tax-free allowance is left, and exactly which units to sell before 31 March to use it.</p>
+</header>
+<section class="card glow-card" id="import">
+  <div class="card-head"><h2>Import your statement</h2></div>
+  <p class="muted">Use the <strong>detailed</strong> Consolidated Account Statement (CAS) PDF from CAMS or KFintech,
+  covering the period from your first investment. Gains are worked out purchase by purchase, so the statement needs
+  every transaction. The file is read inside your browser and never sent anywhere.</p>
+  <div class="js-gains-import"></div>
+  {self.cas_howto()}
+</section>
+<div class="js-gains"></div>
+<article class="prose">
+  <h2>Tax on mutual fund gains in {fy}</h2>
+  <div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Fund type</th><th>Long-term after</th>
+  <th>Long-term gains</th><th>Short-term gains</th></tr></thead><tbody>
+  <tr><td><strong>Equity-oriented</strong><div class="sub">65%+ in Indian shares: equity and ELSS funds, index funds and ETFs on Indian indices, arbitrage, aggressive hybrid</div></td>
+  <td>{R['eqLtMonths']} months</td><td>{eq_lt} above {ex} a year</td><td>{eq_st}</td></tr>
+  <tr><td><strong>Debt, bought on or after 1 Apr 2023</strong><div class="sub">More than 65% in bonds and money-market instruments</div></td>
+  <td>Never</td><td>–</td><td>Your slab rate</td></tr>
+  <tr><td><strong>Debt, bought before 1 Apr 2023</strong></td><td>{R['otherLtMonths']} months</td><td>{o_lt}</td><td>Your slab rate</td></tr>
+  <tr><td><strong>Everything else</strong><div class="sub">Gold and silver funds, international funds, most multi-asset funds and funds of funds</div></td>
+  <td>{R['otherLtMonths']} months</td><td>{o_lt}</td><td>Your slab rate</td></tr>
+  </tbody></table></div>
+  <p class="note">Plus {pct(R['cess'], digits=0)} health and education cess on the tax, and surcharge at higher incomes.
+  Rates as set by the Finance (No. 2) Act 2024 for sales from 23 July 2024, unchanged for {fy}.</p>
+
+  <h2>What is tax-gain harvesting?</h2>
+  <p>The first {ex} of long-term equity gains each year is tax-free, but only if you actually book them, and an unused
+  allowance is lost on 31 March. Harvesting means selling units with long-term gains up to the allowance and buying
+  the same fund straight back. Your money stays invested in the same fund, but its cost is now higher, so the gain
+  that will be taxed later is smaller.</p>
+  <p>Booking the full {ex} every year saves up to <strong>{inr(saving)}</strong> of tax per year ({eq_lt} plus cess),
+  on gains you would otherwise pay tax on when you finally sell. The calculator above finds the units to sell:
+  sales always take the oldest units first, so it works through each fund's oldest purchases, stops before units
+  that are still short-term, at a loss or in an ELSS lock-in, and starts with the funds that book the most gain
+  for the least money moved.</p>
+  <p>Do it a few working days before {fy_end:%d %B %Y}: a redemption counts on the date its NAV is applied.</p>
+
+  <h2>How the calculator works</h2>
+  <ul>
+    <li><strong>First in, first out.</strong> Every redemption in your statement is matched to your oldest units, as
+    the law requires, to split gains into short- and long-term.</li>
+    <li><strong>This year's gains</strong> are the sales dated from 1 April. Short-term losses are set off against any
+    gains and long-term losses only against long-term gains; then the {ex} allowance comes off equity long-term gains.</li>
+    <li><strong>Grandfathering</strong> for equity units bought by 31 January 2018 uses that day's NAV from our data.</li>
+    <li><strong>ELSS</strong> units stay locked for 3 years from each purchase, so they are never suggested for sale early.</li>
+    <li><strong>Tax type.</strong> Each fund's type comes from its category and name. Hybrid funds and funds of funds
+    vary, so check those against the fund's factsheet and change the type in the table if needed.</li>
+  </ul>
+  <h2>Questions</h2>
+  {faq}
+  <p class="note">An estimate to help you plan, not tax advice. It leaves out surcharge, exit loads and gains outside
+  mutual funds unless you enter them. The capital gains statement from CAMS or KFintech is the figure to use when you
+  file; check with a chartered accountant for anything unusual. Rules last reviewed {dt.date.fromisoformat(R['reviewed'] + '-01'):%B %Y}.</p>
+</article>
+<script type="application/ld+json">{schema}</script>
+<script defer src="{self.url('static/cas.js')}?v={self.version}"></script>
+<script defer src="{self.url('static/gains.js')}?v={self.version}"></script>
+<script defer src="{self.url('static/casimport.js')}?v={self.version}"></script>
+<script defer src="{self.url('static/gains-page.js')}?v={self.version}"></script>"""
+        return self.page("capital-gains/", f"Mutual Fund Capital Gains Tax Calculator & Tax Harvesting (FY {fy}) | {SITE_NAME}",
+                         f"Free capital gains calculator for mutual funds, FY {fy}: import your CAS to see LTCG and STCG, "
+                         f"the tax, the {lakh} exemption left and which units to sell to harvest it. Runs in your browser.",
+                         body, "gains", {"tax": TAX_RULES})
+
     def compare(self, vs: list[Versus] | None = None) -> str:
         groups: dict[str, list[Versus]] = defaultdict(list)
         for v in vs or []:
@@ -1280,11 +1398,12 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     gap = direct_regular_gap(funds)
 
     fields = ["code", "name", "amc", "asset", "category", "plan", "pair", "nav", "navDate",
-              "r1", "r3", "r5", "r10", "start", "slug", "cat"]
+              "r1", "r3", "r5", "r10", "start", "slug", "cat", "tax"]
     rows_out = [[f.s.code, f.name, f.s.amc, f.s.asset_class, f.s.category, f.s.plan, f.pair, f.s.nav,
                  f.s.nav_date.isoformat(), *[None if f.returns.get(y) is None else round(f.returns[y], 5)
                                              for y in PERIODS],
-                 f.start.isoformat() if f.start else None, f.slug, f.cat_slug]
+                 f.start.isoformat() if f.start else None, f.slug, f.cat_slug,
+                 tax_class(f.s.asset_class, f.s.category, f.name)]
                 for f in sorted(funds.values(), key=lambda f: f.name)]
     write(DIST / "data" / "isin.json", json.dumps(isin_map(schemes, funds), separators=(",", ":")))
     write(DIST / "data" / "funds.json", json.dumps({"asOf": as_of.isoformat(), "fields": fields, "funds": rows_out},
@@ -1331,8 +1450,11 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists))
     write(DIST / "compare" / "index.html", r.compare(versus))
     write(DIST / "portfolio" / "index.html", r.portfolio())
+    write(DIST / "capital-gains" / "index.html", r.gains_page())
     features = ([(c.name, f"calculators/{c.slug}/", c.lead) for c in calcs]
-                + [("Portfolio check-up", "portfolio/", "Import your CAS and see your XIRR and what regular plans cost you.")]
+                + [("Portfolio check-up", "portfolio/", "Import your CAS and see your XIRR and what regular plans cost you."),
+                   ("Capital gains and tax harvesting", "capital-gains/",
+                    "See the gains you've booked this year and how much you can still book tax-free before 31 March.")]
                 + [(g.title, f"guides/{g.slug}/", g.summary) for g in guides])
     issue = build_newsletter(funds, lists, gap, as_of, parquet, r.url, features)
     write(DIST / "newsletter" / "index.html", r.newsletter_page(issue))
@@ -1349,7 +1471,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "404.html", r.page("404.html", "Page not found", "", "<h1>Page not found</h1><p><a href='"
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
-        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("newsletter/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
+        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("capital-gains/"), r.url("newsletter/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
                  r.url("privacy/")]
                 + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
                 + [r.url(f"guides/{g.slug}/") for g in guides] + [r.url(f"compare/{v.slug}/") for v in versus])

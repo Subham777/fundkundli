@@ -959,7 +959,7 @@
 
   // ------------------------------------------------------------------ boot
   // Shared with page scripts loaded after this one (portfolio.js).
-  window.FK = { PAGE, BASE, DAY, $, $$, h, inr, pct, shortInr, fmtDay, isoToDay, dayToIso, loadFunds, initSearch, xirr,
+  window.FK = { PAGE, BASE, DAY, $, $$, h, inr, pct, shortInr, fmtDay, isoToDay, dayToIso, loadFunds, loadNav, initSearch, xirr,
     stat, swapStats, numberField, fundUrl, roll, whenVisible };
   initMotion();
   if (PAGE.agent) initChat();
