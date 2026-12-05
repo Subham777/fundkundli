@@ -567,6 +567,138 @@
     sync();
   }
 
+  // ------------------------------------------------------------------ calculator pages
+  // Fixed-rate projections. Mirrors pipeline/calculators.py (which renders the default result); keep the two in step.
+  const monthlyRate = (r) => Math.pow(1 + r, 1 / 12) - 1;
+  const duration = (months) => {
+    const y = Math.floor(months / 12), m = months % 12;
+    return [y ? `${y} yr` : "", m ? `${m} mo` : ""].filter(Boolean).join(" ") || "0 mo";
+  };
+  /** Monthly SIP path: [[month, value, invested], ...]; instalment rises by stepUp every 12 months. */
+  function projectSip(amount, rate, years, stepUp = 0) {
+    const i = monthlyRate(rate), path = [[0, 0, 0]];
+    let value = 0, invested = 0;
+    for (let k = 0; k < years * 12; k++) {
+      const p = amount * Math.pow(1 + stepUp, Math.floor(k / 12));
+      value = (value + p) * (1 + i); invested += p;
+      path.push([k + 1, value, invested]);
+    }
+    return { value, invested, path };
+  }
+  function annuityFactor(rate, years) {
+    const i = monthlyRate(rate), n = years * 12;
+    return i === 0 ? n : ((Math.pow(1 + i, n) - 1) / i) * (1 + i);
+  }
+
+  // Each calculator: its inputs [key, label, attrs] and a run() that returns stats, chart lines and a note.
+  const CALCS = {
+    sip: {
+      fields: [["amount", "Monthly SIP (₹)", { min: 100, step: 500 }], ["rate", "Expected return a year (%)", { min: 0, max: 50, step: 0.5 }], ["years", "Years", { min: 1, max: 50 }]],
+      run({ amount, rate, years }) {
+        const r = projectSip(amount, rate, years);
+        return {
+          stats: [["Invested", inr(r.invested)], ["Expected value", inr(r.value)], ["Gain", inr(r.value - r.invested), "good"]],
+          lines: [["Value", r.path.map((p) => [p[0], p[1]])], ["Invested", r.path.map((p) => [p[0], p[2]])]],
+        };
+      },
+    },
+    stepup: {
+      fields: [["amount", "Starting monthly SIP (₹)", { min: 100, step: 500 }], ["stepUp", "Increase every year (%)", { min: 0, max: 100, step: 1 }],
+        ["rate", "Expected return a year (%)", { min: 0, max: 50, step: 0.5 }], ["years", "Years", { min: 1, max: 50 }]],
+      run({ amount, stepUp, rate, years }) {
+        const r = projectSip(amount, rate, years, stepUp), flat = projectSip(amount, rate, years);
+        return {
+          stats: [["Invested", inr(r.invested)], ["Expected value", inr(r.value)], ["Gain", inr(r.value - r.invested), "good"],
+            ["Final monthly SIP", inr(amount * Math.pow(1 + stepUp, years - 1))]],
+          lines: [["Step-up SIP", r.path.map((p) => [p[0], p[1]])], ["Invested", r.path.map((p) => [p[0], p[2]])]],
+          note: `A flat ${inr(amount)} SIP would invest ${inr(flat.invested)} and reach ${inr(flat.value)}.`,
+        };
+      },
+    },
+    lumpsum: {
+      fields: [["amount", "One-time investment (₹)", { min: 100, step: 1000 }], ["rate", "Expected return a year (%)", { min: 0, max: 50, step: 0.5 }], ["years", "Years", { min: 1, max: 50 }]],
+      run({ amount, rate, years }) {
+        const i = monthlyRate(rate), path = [];
+        for (let k = 0; k <= years * 12; k++) path.push([k, amount * Math.pow(1 + i, k)]);
+        const value = amount * Math.pow(1 + rate, years);
+        return {
+          stats: [["Invested", inr(amount)], ["Expected value", inr(value)], ["Gain", inr(value - amount), "good"], ["Grows by", (value / amount).toFixed(2) + "x"]],
+          lines: [["Value", path], ["Invested", path.map((p) => [p[0], amount])]],
+        };
+      },
+    },
+    swp: {
+      fields: [["corpus", "Starting corpus (₹)", { min: 1000, step: 100000 }], ["withdrawal", "Monthly withdrawal (₹)", { min: 0, step: 1000 }],
+        ["stepUp", "Increase withdrawal every year (%)", { min: 0, max: 50, step: 1 }], ["rate", "Expected return a year (%)", { min: 0, max: 50, step: 0.5 }], ["years", "Years", { min: 1, max: 50 }]],
+      run({ corpus, withdrawal, stepUp, rate, years }) {
+        const i = monthlyRate(rate), bal = [[0, corpus]], out = [[0, 0]];
+        let balance = corpus, withdrawn = 0, lasted = null;
+        for (let k = 0; k < years * 12; k++) {
+          const w = withdrawal * Math.pow(1 + stepUp, Math.floor(k / 12));
+          if (balance < w) { withdrawn += balance; balance = 0; lasted = k; bal.push([k + 1, 0]); out.push([k + 1, withdrawn]); break; }
+          balance = (balance - w) * (1 + i); withdrawn += w;
+          bal.push([k + 1, balance]); out.push([k + 1, withdrawn]);
+        }
+        return {
+          stats: [["Total withdrawn", inr(withdrawn)], ["Balance left", inr(balance)],
+            ["Money lasts", lasted === null ? `All ${years} years` : duration(lasted), lasted === null ? "good" : "bad"]],
+          lines: [["Balance", bal], ["Withdrawn so far", out]],
+        };
+      },
+    },
+    goal: {
+      fields: [["target", "Target amount (₹)", { min: 1000, step: 100000 }], ["years", "Years to goal", { min: 1, max: 50 }],
+        ["rate", "Expected return a year (%)", { min: 0, max: 50, step: 0.5 }], ["inflation", "Inflation a year (%)", { min: 0, max: 20, step: 0.5 }]],
+      run({ target, years, rate, inflation }) {
+        const future = target * Math.pow(1 + inflation, years), need = future / annuityFactor(rate, years);
+        const r = projectSip(need, rate, years);
+        return {
+          stats: [["Target", inr(future)], ["Monthly SIP needed", inr(need), "good"], ["Or invest today", inr(future / Math.pow(1 + rate, years))],
+            ["Total SIP invested", inr(need * years * 12)]],
+          lines: [["Value", r.path.map((p) => [p[0], p[1]])], ["Invested", r.path.map((p) => [p[0], p[2]])]],
+          note: inflation > 0 ? `${inr(target)} in today's money is ${inr(future)} after ${years} years of ${(inflation * 100).toFixed(1)}% inflation.` : null,
+        };
+      },
+    },
+  };
+  const PERCENT_KEYS = new Set(["rate", "stepUp", "inflation"]);
+
+  async function initCalc(el) {
+    const spec = CALCS[el.dataset.calc];
+    if (!spec) return;
+    const defaults = JSON.parse(el.dataset.defaults || "{}");
+    const inputs = {}, fields = spec.fields.map(([key, label, attrs]) => {
+      const [field, input] = numberField(label, defaults[key], { ...attrs, inputmode: PERCENT_KEYS.has(key) ? "decimal" : "numeric" });
+      inputs[key] = input;
+      return field;
+    });
+    const out = h("div"), chart = h("div", { class: "chart" });
+    out.append(...el.childNodes);             // keep the server-rendered result until the first run replaces it
+    el.replaceChildren(h("div", { class: "form" }, fields), out, chart);
+    // Month 0 is the first of next month; the chart's dates are only there to label the years.
+    const a = dayToDate(isoToDay(PAGE.asOf || dayToIso(Date.now() / DAY)));
+    const monthDay = (k) => Date.UTC(a.getUTCFullYear(), a.getUTCMonth() + 1 + k, 1) / DAY;
+    function run(quiet = false) {
+      const v = {};
+      for (const [key, , attrs] of spec.fields) {
+        let x = +inputs[key].value;
+        if (!isFinite(x) || inputs[key].value === "") return;
+        x = Math.min(attrs.max ?? Infinity, Math.max(attrs.min ?? 0, x));
+        v[key] = key === "years" ? Math.round(x) : PERCENT_KEYS.has(key) ? x / 100 : x;
+      }
+      const r = spec.run(v);
+      swapStats(out, h("div", { class: "stats" }, r.stats.map(([label, value, cls]) => stat(label, value, cls || ""))),
+        ...(r.note ? [h("p", { class: "muted small" }, r.note)] : []));
+      lineChart(chart, r.lines.map(([label, pts], k) => ({
+        label, color: k ? "var(--muted)" : COLORS[0], fill: !k, dash: k ? "4 4" : null,
+        points: pts.map(([m, y]) => [monthDay(m), y]),
+      })), { fmt: shortInr, tipFmt: (y) => inr(y), quiet });
+    }
+    Object.values(inputs).forEach((i) => i.addEventListener("input", () => run(true)));
+    let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => run(true), 150); });
+    run();
+  }
+
   // ------------------------------------------------------------------ category page
   function initSortable(table) {
     const ths = $$("thead th", table);
@@ -783,6 +915,7 @@
   $$(".js-chart").forEach(guard(initFundChart));
   $$(".js-sip").forEach(guard(initSip));
   $$(".js-dvr").forEach(guard(initDirectVsRegular));
+  $$(".js-calc").forEach(guard(initCalc));
   $$(".js-sortable").forEach(initSortable);
   $$(".js-filter").forEach(initFilter);
 })();

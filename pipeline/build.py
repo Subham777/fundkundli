@@ -26,6 +26,8 @@ from pathlib import Path
 import duckdb
 
 from pipeline import amfi
+from pipeline.best import TOP_N, BestList, best_lists
+from pipeline.calculators import Calculator, build_calculators, calc_widget, category_rates
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
 from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
@@ -226,6 +228,7 @@ class Renderer:
         self.base = base if base.endswith("/") else base + "/"
         self.site_url = site_url.rstrip("/") if site_url else None
         self.as_of = as_of
+        self.best_by_cat: dict[str, BestList] = {}  # set by build() before pages that link to the lists
         self.layout = (WEB_DIR / "layout.html").read_text()
         # Cache-busting tag for CSS/JS URLs: GitHub Pages caches files for 10 minutes, and an old app.js
         # paired with new HTML (or the reverse) breaks pages right after a deploy.
@@ -382,6 +385,9 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <span class="muted">from {inr(f.sip5_invested)} invested</span></div>
 </section>"""
         chips = "".join(self.chip(t) for t in (s.amc, s.category, f"{s.plan} plan" if s.plan else "Single plan"))
+        best = self.best_by_cat.get(f.cat_slug)
+        best_link = (f" <a href='{self.url(f'best/{best.slug}/')}'>See the top {esc(best.name.lower())} by "
+                     f"{best.period}-year return</a>.") if best else ""
         body = f"""
 <nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span><a href="{self.url(f'category/{f.cat_slug}/')}">{esc(s.category)}</a></nav>
 <header class="fund-hero">
@@ -403,7 +409,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <div><h2>How does it stack up?</h2><p class="muted">Put it next to up to three other funds.</p></div>
   <a class="btn btn-grad btn-lg" href="{self.url(f'compare/?f={s.code}')}">Compare funds</a>
 </section>
-<p class="note">Returns over 1 year are yearly averages (CAGR). Ranks compare {esc(s.plan or 'single-plan').lower()} plans in the same category.</p>
+<p class="note">Returns over 1 year are yearly averages (CAGR). Ranks compare {esc(s.plan or 'single-plan').lower()} plans in the same category.{best_link}</p>
 """
         title = f"{f.name}: NAV, returns and SIP calculator"
         r1, r5 = f.returns.get(1), f.returns.get(5)
@@ -414,6 +420,9 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 
     def category_page(self, slug: str, members: list[Fund]) -> str:
         first = members[0].s
+        best = self.best_by_cat.get(slug)
+        best_link = (f"<a class='link-arrow' href='{self.url(f'best/{best.slug}/')}'>Top 10 {esc(best.name.lower())}, "
+                     "with notes on each</a>") if best else ""
         shown = [f for f in members if f.s.plan != "Regular"]
         shown.sort(key=lambda f: (f.returns.get(5) is None, -(f.returns.get(5) or 0), -(f.returns.get(3) or 0)))
         rows = "".join(
@@ -429,6 +438,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <h1>{esc(first.category)} <span class="grad">funds</span></h1>
   <p class="lead">Direct and single-plan funds ranked by 5-year return. The last column is what
   {inr(SIP_MONTHLY)}/month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) is worth today.</p>
+  {best_link}
 </header>
 <input class="form-control filter js-filter" type="search" placeholder="Filter by fund or fund house" aria-label="Filter funds">
 <div class="table-wrap"><table class="table table-hover align-middle mb-0 rank js-sortable"><thead><tr><th class='num'>#</th><th>Fund</th>
@@ -440,7 +450,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         return self.page(f"category/{slug}/", title, desc, body, "category")
 
     def home(self, categories: dict[str, list[Fund]], gap: dict | None, funds: dict[int, Fund],
-             guides: list | None = None) -> str:
+             guides: list | None = None, calcs: list[Calculator] | None = None, lists: list[BestList] | None = None) -> str:
         n_funds = len(funds)
         by_asset: dict[str, list[tuple[str, list[Fund]]]] = defaultdict(list)
         for slug, members in categories.items():
@@ -498,6 +508,25 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <div class="section-head"><h2>Learn from the data</h2><a class="link-arrow" href="{self.url('guides/')}">All guides</a></div>
   <div class="row g-3 mt-1">{cards}</div>
 </section>"""
+        best_html = ""
+        if lists:
+            pills = "".join(f"<a class='pill' href='{self.url(f'best/{b.slug}/')}'>{esc(b.name)}</a>"
+                            for b in lists if b.asset in ("Equity", "Hybrid"))
+            best_html = f"""
+<section>
+  <div class="section-head"><h2>Best funds by category</h2><a class="link-arrow" href="{self.url('best/')}">All lists</a></div>
+  <p class="muted">The top 10 of each category by trailing return, refreshed every night.</p>
+  <div class="pills">{pills}</div>
+</section>"""
+        calcs_html = ""
+        if calcs:
+            cards = "".join(f"<div class='col-sm-6 col-lg'><a class='card feature h-100' href='{self.url(f'calculators/{c.slug}/')}'>"
+                            f"<h3>{esc(c.name)}</h3><p class='muted'>{esc(c.lead)}</p></a></div>" for c in calcs)
+            calcs_html = f"""
+<section>
+  <div class="section-head"><h2>Calculators</h2><a class="link-arrow" href="{self.url('calculators/')}">All calculators</a></div>
+  <div class="row g-3 mt-1">{cards}</div>
+</section>"""
         icon = {
             "sip": '<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg>',
             "cost": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 9h8M8 13h8M12 9c2 0 3 1 3 2s-1 2-3 2l3 4"/></svg>',
@@ -528,6 +557,8 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
     <p class="muted">Up to four funds on one chart and one table, from the same start date.</p></a></div>
 </section>
 {gap_html}
+{best_html}
+{calcs_html}
 {guides_html}
 <section>
   <div class="section-head"><h2>Category leaders</h2><span class="muted small">Best 5-year return, direct plans</span></div>
@@ -583,6 +614,203 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
                          "Data-driven guides to Indian mutual funds: direct vs regular, SIP vs lump sum, index vs "
                          "active funds, XIRR and fund categories.", body, "guides")
 
+    # ------------------------------------------------------------ best funds
+
+    def best_page(self, b: BestList, lists: list[BestList], funds: dict[int, Fund]) -> str:
+        P, month = b.period, f"{self.as_of:%B %Y}"
+        top, med = b.top, b.median(P)
+        fund_url = lambda f: self.url(f"fund/{f.slug}/")
+        by3 = sorted((f for f in b.pool if f.returns.get(3) is not None), key=lambda f: -f.returns[3])
+        rank3 = {f.s.code: i for i, f in enumerate(by3, 1)}
+
+        summary = "".join(f"<li><a href='{fund_url(f)}'>{esc(f.name)}</a>: <strong class='{tone(f.returns[P])}'>"
+                          f"{pct(f.returns[P])}</strong> a year</li>" for f in top[:3])
+        rows = "".join(
+            f"<tr><td class='num muted'>{i}</td><td><a href='{fund_url(f)}'>{esc(f.name)}</a>"
+            f"<div class='sub'>{esc(f.s.amc)}</div></td>"
+            + "".join(f"<td class='num {tone(f.returns.get(y))}{' strong' if y == P else ''}'>{pct(f.returns.get(y))}</td>"
+                      for y in PERIODS)
+            + f"<td class='num'>{inr(f.sip5)}</td></tr>"
+            for i, f in enumerate(top, 1))
+
+        profiles = []
+        for i, f in enumerate(top[:5], 1):
+            r = f.returns[P]
+            first = f"It returned <strong>{pct(r)}</strong> a year over the last {P} years"
+            if med is not None:
+                d = r - med
+                first += f", {abs(d) * 100:.1f} points {'above' if d >= 0 else 'below'} the category median of {pct(med)}"
+            lines = [first + "."]
+            if P != 3 and f.returns.get(3) is not None:
+                lines.append(f"Over 3 years it returned {pct(f.returns[3])} a year, ranking {rank3[f.s.code]} of "
+                             f"{len(by3)} on that period.")
+            if f.returns.get(10) is not None:
+                lines.append(f"Over 10 years: {pct(f.returns[10])} a year.")
+            if f.returns.get(1) is not None:
+                lines.append(f"In the last 12 months: {pct(f.returns[1])}.")
+            if f.sip5 is not None:
+                lines.append(f"A {inr(SIP_MONTHLY)} monthly SIP for the last {SIP_YEARS} years "
+                             f"({inr(f.sip5_invested)} invested) would be worth <strong>{inr(f.sip5)}</strong> today.")
+            reg = funds.get(f.pair) if f.pair else None
+            if reg and reg.returns.get(P) is not None:
+                g = r - reg.returns[P]
+                if g > 0:
+                    lines.append(f"Its regular plan returned {pct(reg.returns[P])} a year over the same {P} years, "
+                                 f"{g * 100:.2f} points less, the cost of its higher expense ratio.")
+            profiles.append(f"<h3>{i}. <a href='{fund_url(f)}'>{esc(f.name)}</a></h3><p>{' '.join(lines)}</p>")
+
+        facts = []
+        if len(b.pool) >= 2:
+            hi, lo = b.pool[0].returns[P], b.pool[-1].returns[P]
+            facts.append(f"Over {P} years the best fund returned {pct(hi)} a year and the weakest {pct(lo)}: a gap of "
+                         f"{(hi - lo) * 100:.1f} points a year between funds that share a category.")
+        if P == 5 and len(by3) >= TOP_N:
+            top3y = {f.s.code for f in by3[:TOP_N]}
+            k = sum(f.s.code in top3y for f in top)
+            facts.append(f"{k} of these {len(top)} funds are also in the top {TOP_N} over 3 years.")
+        gaps = [f.returns[P] - funds[f.pair].returns[P] for f in b.pool
+                if f.pair in funds and funds[f.pair].returns.get(P) is not None]
+        gap_txt = ""
+        if len(gaps) >= 3:
+            gm = statistics.median(gaps)
+            gap_txt = (f"Across {len(gaps)} funds here that have both plans, the direct plan beat the regular plan by a "
+                       f"median {gm * 100:.2f} points a year over {P} years.")
+            facts.append(gap_txt)
+        meds = [(y, b.median(y)) for y in PERIODS]
+        med_txt = ", ".join(f"{y}Y {pct(m)}" for y, m in meds if m is not None)
+        if med_txt:
+            facts.append(f"Category median returns: {med_txt}.")
+        facts_html = "".join(f"<li>{x}</li>" for x in facts)
+
+        names3 = ", ".join(f"{esc(f.name)} ({pct(f.returns[P])})" for f in top[:3])
+        qa = [
+            (f"Which {b.name.lower()} have given the highest returns?",
+             f"Ranked by {P}-year return to {self.as_of:%d %b %Y}, the top {esc(b.name.lower())} are {names3}. "
+             "Past returns don't predict future returns, so also look at consistency over other periods, costs and "
+             "the fund's risk before you choose."),
+            (f"How many {b.name.lower()} are there?",
+             f"There are {b.universe} direct and single-plan {esc(b.name.lower())} in AMFI's data. {len(b.pool)} of "
+             f"them have the {P} years of history needed to be ranked here."),
+            ("Should I just pick the top fund?",
+             "Not on returns alone. Funds that top one period often slip in the next, and the order changes as markets "
+             "move. Check how a fund did over 3, 5 and 10 years, compare it with its peers, and match the category to "
+             "your goal and how long you will stay invested. A SEBI-registered adviser can help."),
+        ]
+        if gap_txt:
+            qa.append(("Direct or regular plan?",
+                       gap_txt + " Both plans hold the same investments; the regular plan pays a yearly commission to "
+                       f"the distributor. See <a href='{self.url('guides/direct-vs-regular-plans/')}'>direct vs regular "
+                       "plans</a>."))
+        faq = "".join(f"<h3>{q}</h3><p>{a}</p>" for q, a in qa)
+
+        siblings = "".join(f"<a class='pill' href='{self.url(f'best/{o.slug}/')}'>{esc(o.name)}</a>"
+                           for o in lists if o.asset == b.asset and o.slug != b.slug)
+        compare = ",".join(str(f.s.code) for f in top[:3])
+        body = f"""
+<nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span><a href="{self.url('best/')}">Best funds</a></nav>
+<header class="page-head">
+  <div class="chips">{self.chip(b.asset)}{self.chip(f"{len(b.pool)} funds ranked")}{self.chip(f"Updated {self.as_of:%d %b %Y}")}</div>
+  <h1>Best {esc(b.name.replace(" Funds", ""))} <span class="grad">funds</span> ({month})</h1>
+  <p class="lead">The top {len(top)} {esc(b.name.lower())} in India by {P}-year return, out of {len(b.pool)} direct and
+  single-plan funds with {P} years of history. Ranked from official AMFI NAVs and refreshed every night.</p>
+</header>
+<section class="card glow-card">
+  <div class="eyebrow mb-2">Top 3 by {P}-year return</div>
+  <ol class="top3">{summary}</ol>
+  <div class="d-flex flex-wrap gap-2 mt-3">
+    <a class="btn btn-grad" href="{self.url(f'compare/?f={compare}')}">Compare the top 3</a>
+    <a class="btn btn-outline-light" href="{self.url(f'category/{b.cat_slug}/')}">All {b.universe} funds in this category</a>
+  </div>
+</section>
+<div class="table-wrap"><table class="table table-hover align-middle mb-0 rank js-sortable"><thead><tr><th class='num'>#</th><th>Fund</th>
+{''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th></tr></thead>
+<tbody>{rows}</tbody></table></div>
+<p class="note">Yearly returns (CAGR) of the growth option. Ranked by the {P}Y column. The last column is what
+{inr(SIP_MONTHLY)}/month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) is worth today.</p>
+<article class="prose">
+  <h2>The top {len(profiles)}, fund by fund</h2>
+  {''.join(profiles)}
+  <h2>The category at a glance</h2>
+  <ul>{facts_html}</ul>
+  <h2>How this list is made</h2>
+  <p>Every fund in AMFI's {esc(b.category)} category with a direct or single plan and at least {P} years of NAV
+  history is ranked by its {P}-year return, the yearly average (CAGR) from the NAV {P} years ago to the latest NAV
+  ({self.as_of:%d %b %Y}). Regular plans are left out because they hold the same investments as the direct plan at a
+  higher cost. Nothing is paid for, and no fund house is favoured: the list is rebuilt from the data every night.</p>
+  <h2>Questions</h2>
+  {faq}
+  <p class="note">Past returns do not predict future returns. This list is information, not a recommendation to buy;
+  mutual fund investments are subject to market risks.</p>
+</article>
+<section><div class="section-head"><h2>More {esc(b.asset.lower())} lists</h2></div><div class="pills">{siblings}</div></section>"""
+        title = f"Best {b.name} in India ({month}): Top {len(top)} by {P}-Year Return"
+        desc = (f"Top {len(top)} {b.name.lower()} ranked by {P}-year return from official AMFI data, updated "
+                f"{self.as_of:%d %b %Y}. #1: {top[0].name} at {pct(top[0].returns[P])} a year.")
+        return self.page(f"best/{b.slug}/", title, desc, body, "best")
+
+    def best_index(self, lists: list[BestList]) -> str:
+        groups = defaultdict(list)
+        for b in lists:
+            groups[b.asset].append(b)
+        blocks = []
+        for asset, bs in groups.items():
+            cards = "".join(
+                f"<div class='col'><a class='leader h-100' href='{self.url(f'best/{b.slug}/')}'>"
+                f"<div class='leader-cat'>{esc(b.name)}</div><div class='leader-name'>{esc(b.top[0].s.name)}</div>"
+                f"<div class='leader-ret {tone(b.top[0].returns[b.period])}'>{pct(b.top[0].returns[b.period])}"
+                f"<span> / yr over {b.period}Y</span></div></a></div>" for b in bs)
+            blocks.append(f"<section><div class='section-head'><h2>{esc(asset)}</h2></div>"
+                          f"<div class='row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3 mt-1 leaders'>{cards}</div></section>")
+        body = f"""
+<header class="page-head">
+  <h1>Best mutual funds by <span class="grad">category</span></h1>
+  <p class="lead">The top 10 funds of {len(lists)} categories, ranked by trailing return from official AMFI NAVs and
+  refreshed every night. Each card shows the current #1.</p>
+</header>
+{''.join(blocks)}
+<p class="note">Sectoral and thematic funds, index funds, ETFs and funds of funds are not ranked, because funds in those
+groups track different markets and can't be compared on return alone. Past returns do not predict future returns.</p>"""
+        return self.page("best/", f"Best Mutual Funds in India ({self.as_of:%B %Y}): top funds in every category",
+                         f"Top mutual funds in {len(lists)} categories, ranked by return from official AMFI data and "
+                         "updated every night.", body, "best-index")
+
+    # ------------------------------------------------------------ calculators
+
+    def calculator_page(self, c: Calculator, calcs: list[Calculator]) -> str:
+        others = "".join(f"<div class='col-md-6'><a class='card feature h-100' href='{self.url(f'calculators/{o.slug}/')}'>"
+                         f"<h3>{esc(o.name)}</h3><p class='muted'>{esc(o.lead)}</p></a></div>"
+                         for o in calcs if o.slug != c.slug)
+        body = f"""
+<nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span><a href="{self.url('calculators/')}">Calculators</a></nav>
+<header class="page-head">
+  <div class="chips">{self.chip("Calculator")}{self.chip("Free, no sign-up")}</div>
+  <h1>{esc(c.h1)}</h1>
+  <p class="lead">{esc(c.lead)}</p>
+</header>
+<section class="card">{calc_widget(c)}</section>
+<article class="prose">
+  {c.body}
+  <p class="note">Projections at a fixed yearly return, for illustration only. Real returns vary and are not
+  guaranteed. This is not investment advice.</p>
+</article>
+<section><div class="section-head"><h2>More calculators</h2></div><div class="row g-3">{others}</div></section>"""
+        return self.page(f"calculators/{c.slug}/", c.title, c.description, body, "calculator")
+
+    def calculators_index(self, calcs: list[Calculator]) -> str:
+        cards = "".join(f"<div class='col-md-6'><a class='card feature h-100' href='{self.url(f'calculators/{c.slug}/')}'>"
+                        f"<div class='eyebrow mb-2'>Calculator</div><h3>{esc(c.name)}</h3>"
+                        f"<p class='muted'>{esc(c.lead)}</p></a></div>" for c in calcs)
+        body = f"""
+<header class="page-head">
+  <h1>Mutual fund <span class="grad">calculators</span></h1>
+  <p class="lead">Plan a SIP, a lump sum, a monthly income or a goal. Each calculator shows what real funds returned,
+  so you can pick a realistic rate. To replay a SIP on a fund's actual NAVs, open any fund page.</p>
+</header>
+<div class="row g-3 mt-2">{cards}</div>"""
+        return self.page("calculators/", f"Mutual Fund Calculators: SIP, step-up, lump sum, SWP, goal | {SITE_NAME}",
+                         "Free mutual fund calculators: SIP, step-up SIP, lump sum, SWP and goal planner, with real "
+                         "category returns from AMFI data.", body, "calculators")
+
     def compare(self) -> str:
         body = """
 <header class="page-head">
@@ -632,6 +860,8 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                                                     separators=(",", ":")))
 
     r = Renderer(base, site_url, as_of, adsense, agent_url)
+    lists = best_lists(funds)
+    r.best_by_cat = {b.cat_slug: b for b in lists}
     categories: dict[str, list[Fund]] = defaultdict(list)
     for f in funds.values():
         categories[f.cat_slug].append(f)
@@ -644,7 +874,16 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
         write(DIST / "guides" / g.slug / "index.html", r.guide_page(g, guides))
     write(DIST / "guides" / "index.html", r.guides_index(guides))
     print(f"guides: {len(guides)} written")
-    write(DIST / "index.html", r.home(categories, gap, funds, guides))
+    for b in lists:
+        write(DIST / "best" / b.slug / "index.html", r.best_page(b, lists, funds))
+    write(DIST / "best" / "index.html", r.best_index(lists))
+    rates = category_rates(funds, r.url, {b.cat_slug: r.url(f"best/{b.slug}/") for b in lists}, as_of)
+    calcs = build_calculators(rates, r.url)
+    for c in calcs:
+        write(DIST / "calculators" / c.slug / "index.html", r.calculator_page(c, calcs))
+    write(DIST / "calculators" / "index.html", r.calculators_index(calcs))
+    print(f"best lists: {len(lists)}, calculators: {len(calcs)}")
+    write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists))
     write(DIST / "compare" / "index.html", r.compare())
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))
@@ -654,7 +893,11 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "404.html", r.page("404.html", "Page not found", "", "<h1>Page not found</h1><p><a href='"
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
-        urls = [r.url(""), r.url("guides/"), r.url("about/"), r.url("privacy/")] + [r.url(f"guides/{g.slug}/") for g in guides] + [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]
+        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
+                 r.url("privacy/")]
+                + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
+                + [r.url(f"guides/{g.slug}/") for g in guides])
+        urls += [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]
         write(DIST / "sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n'
               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
               + "".join(f"<url><loc>{esc(r.site_url + u)}</loc><lastmod>{as_of}</lastmod></url>" for u in urls)
