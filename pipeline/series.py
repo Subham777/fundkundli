@@ -22,11 +22,12 @@ MAX_GAP_DAYS = 7              # a return needs a NAV within a week of its start 
 class CleanReport:
     spikes_removed: int = 0
     splits_adjusted: list[tuple[dt.date, int]] = field(default_factory=list)
+    consolidations_adjusted: list[tuple[dt.date, int]] = field(default_factory=list)
 
 
 def clean_series(dates: list[dt.date], navs: list[float], *, etf: bool = False
                  ) -> tuple[list[dt.date], list[float], CleanReport]:
-    """Drop one-day spikes and back-adjust unit splits. Input must be sorted by date."""
+    """Drop one-day spikes and back-adjust unit splits and consolidations. Input must be sorted by date."""
     factors, tolerance = (ETF_SPLIT_FACTORS, ETF_SPLIT_TOLERANCE) if etf else (FUND_SPLIT_FACTORS, FUND_SPLIT_TOLERANCE)
     report = CleanReport()
     d, v = list(dates), list(navs)
@@ -44,15 +45,22 @@ def clean_series(dates: list[dt.date], navs: list[float], *, etf: bool = False
 
     # 2. Unit splits: NAV drops to ~1/k overnight and stays there. Scale earlier NAVs down by k
     #    so returns measure the investment, not the unit count.
+    #    Consolidations are the mirror image (a face value raised, e.g. ₹100 -> ₹1000): NAV jumps to ~k times
+    #    and stays there, so earlier NAVs are scaled up by k.
     for i in range(len(v) - 1, 0, -1):
         ratio = v[i] / v[i - 1]
-        if ratio >= 0.6 or (d[i] - d[i - 1]).days > MAX_GAP_DAYS:  # across a data gap, a drop may be real
+        if 0.6 <= ratio <= 1 / 0.6 or (d[i] - d[i - 1]).days > MAX_GAP_DAYS:  # across a data gap, a jump may be real
             continue
         for k in factors:
-            if abs(ratio * k - 1) <= tolerance:
+            if ratio < 1 and abs(ratio * k - 1) <= tolerance:
                 for j in range(i):
                     v[j] /= k
                 report.splits_adjusted.append((d[i], k))
+                break
+            if ratio > 1 and abs(ratio / k - 1) <= tolerance:
+                for j in range(i):
+                    v[j] *= k
+                report.consolidations_adjusted.append((d[i], k))
                 break
     return d, v, report
 

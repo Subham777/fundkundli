@@ -88,3 +88,17 @@ def test_sip_skips_months_with_no_nav_nearby():
     d = [D(2020, 1, 1), D(2024, 1, 1)]  # four-year gap in the data
     r = sip(d, [10.0, 20.0], 1000, D(2020, 1, 1), end=D(2024, 1, 1))
     assert r.installments == 2  # Jan 2020 and Jan 2024 only; nothing bought late at the 2024 NAV
+
+
+def test_consolidation_forward_adjusted():
+    # 10-to-1 consolidation (face value ₹100 -> ₹1000) on day 3: the NAV jumps tenfold and stays there
+    d, v = daily(D(2022, 8, 15), [116.40, 116.42, 1164.4, 1164.6])
+    _, v2, rep = clean_series(d, v)
+    assert rep.consolidations_adjusted == [(D(2022, 8, 17), 10)] and not rep.splits_adjusted
+    assert v2[0] == pytest.approx(1164.0) and v2[2] == 1164.4
+
+
+def test_real_rally_is_not_a_consolidation():
+    d, v = daily(D(2024, 1, 1), [10.0, 10.1, 20.3, 20.4])   # doubled, not 10x: left alone
+    _, v2, rep = clean_series(d, v)
+    assert v2 == [10.0, 10.1, 20.3, 20.4] and not rep.consolidations_adjusted

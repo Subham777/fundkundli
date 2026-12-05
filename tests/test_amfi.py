@@ -83,3 +83,10 @@ def test_tidy_case():
     assert amfi.tidy_case("BANK OF INDIA LARGE & MID CAP FUND") == "Bank Of India Large & Mid Cap Fund"
     assert amfi.tidy_case("HDFC NIFTY PRIVATE BANK ETF") == "HDFC Nifty Private Bank ETF"
     assert amfi.tidy_case("Parag Parikh Flexi Cap Fund") == "Parag Parikh Flexi Cap Fund"  # mixed case untouched
+
+
+def test_bare_name_with_reinvest_isin_is_idcw():
+    # AMFI lists some IDCW plans under the bare fund name; the reinvestment ISIN gives them away
+    assert amfi.infer_option("", "Motilal Oswal Liquid Fund", reinvest_isin=True) == "income"
+    assert amfi.infer_option("", "Motilal Oswal Liquid Fund") == "growth"            # single-option scheme
+    assert amfi.infer_option("", "Axis Liquid Fund - Direct Growth", reinvest_isin=True) == "growth"

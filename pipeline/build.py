@@ -188,9 +188,10 @@ def analyse(funds: dict[int, Fund], parquet: Path, nav_dir: Path, as_of: dt.date
         f = funds[code]
         dates, navs, rep = clean_series(dates, navs, etf=f.s.asset_class == "ETF" or "ETF" in f.s.category)
         stats["spikes"] += rep.spikes_removed
-        stats["splits"] += len(rep.splits_adjusted)
+        stats["splits"] += len(rep.splits_adjusted) + len(rep.consolidations_adjusted)
         stats["funds"] += 1
-        f.cleaned = {"spikes": rep.spikes_removed, "splits": [(d.isoformat(), k) for d, k in rep.splits_adjusted]}
+        f.cleaned = {"spikes": rep.spikes_removed, "splits": [(d.isoformat(), k) for d, k in rep.splits_adjusted],
+                     "consolidations": [(d.isoformat(), k) for d, k in rep.consolidations_adjusted]}
         f.start = dates[0]
         if len(navs) > 1 and (dates[-1] - dates[-2]).days <= MAX_GAP_DAYS:
             f.change1d = navs[-1] / navs[-2] - 1
@@ -636,16 +637,90 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         return out
 
     def kundli_card(self, f: Fund, pair: Fund | None) -> str:
-        reading = "".join(f"<li>{line}</li>" for line in self.kundli_reading(f))
-        svg = self.kundli_svg(self.kundli_houses(f, pair), f"Fund kundli for {f.name}")
+        return self.kundli_section("Fund", self.kundli_houses(f, pair), self.kundli_reading(f),
+                                   f"Fund kundli for {f.name}", "Its numbers, laid out like a birth chart")
+
+    def kundli_section(self, who: str, houses, reading: list[str], label: str, sub: str) -> str:
+        items = "".join(f"<li>{line}</li>" for line in reading)
         return f"""
 <section class="card kundli-card" id="kundli">
-  <div class="card-head"><h2>Fund <span class="grad">kundli</span></h2><span class="muted small">Its numbers, laid out like a birth chart</span></div>
-  <div class="kundli-wrap">{svg}
-  <div class="kundli-reading"><div class="eyebrow mb-2">The reading</div><ul>{reading}</ul>
+  <div class="card-head"><h2>{who} <span class="grad">kundli</span></h2><span class="muted small">{sub}</span></div>
+  <div class="kundli-wrap">{self.kundli_svg(houses, label)}
+  <div class="kundli-reading"><div class="eyebrow mb-2">The reading</div><ul>{items}</ul>
   <p class="note mb-0">The chart is for fun; the numbers are real, from AMFI data to {self.as_of:%d %b %Y}. Past returns
   don't predict future ones, and no planet moves a NAV.</p></div></div>
 </section>"""
+
+    def category_kundli(self, shown: list[Fund], members: list[Fund]) -> str:
+        """The category's chart: medians over its direct and single-plan funds, so each fund counts once."""
+        def med(xs):
+            xs = [x for x in xs if x is not None]
+            return statistics.median(xs) if xs else None
+
+        def ret(y):
+            r = med(f.returns.get(y) for f in shown)
+            return ([pct(r)] if r is not None else ["–"]), tone(r)
+
+        by_code = {f.s.code: f for f in members}
+        gaps = [by_code[f.pair].ter - f.ter for f in shown
+                if f.s.plan == "Direct" and f.pair in by_code and f.ter is not None and by_code[f.pair].ter is not None]
+        gap = med(gaps)
+        size = sum(f.aum for f in shown if f.aum)
+        sip_m = med(f.sip5 for f in shown)
+        ter_m = med(f.ter for f in shown)
+        today = med(f.change1d for f in shown)
+        amcs = len({f.s.amc for f in shown})
+        old = sum(f.returns.get(10) is not None for f in shown)
+        cat = re.sub(r"\s+Fund$", "", shown[0].s.category or "–")
+        r1, t1 = ret(1)
+        r5, t5 = ret(5)
+        r10, t10 = ret(10)
+        houses = [
+            ("Lagna · self", wrap_words(cat, 15), "k-strong"),
+            ("Wealth · size", [crore(size)] if size else ["–"], ""),
+            ("Courage · 1Y", r1, t1),
+            ("Home · AMCs", [f"{amcs} fund", "houses"] if amcs != 1 else ["1 fund house"], ""),
+            ("Progeny · SIP", [inr(sip_m)] if sip_m is not None else ["–"], ""),
+            ("Rivals · funds", [f"{len(shown)} funds"], ""),
+            ("Partner · regular", [f"+{gap * 100:.2f}% a year"] if gap is not None else ["No regular plans"], ""),
+            ("Longevity", [f"{old} of {len(shown)}", "have 10 yrs"], ""),
+            ("Fortune · 10Y", r10, t10),
+            ("Career · 5Y", r5, t5),
+            ("Gains · today", [pct(today, signed=True, digits=2)] if today is not None else ["–"], tone(today)),
+            ("Losses · TER", [pct(ter_m, digits=2)] if ter_m is not None else ["–"], ""),
+        ]
+
+        reading = []
+        y = 5 if sum(f.returns.get(5) is not None for f in shown) >= 4 else 3
+        ranked = sorted((f for f in shown if f.returns.get(y) is not None), key=lambda f: -f.returns[y])
+        if ranked:
+            top = ranked[0]
+            reading.append(f"<strong>The leader.</strong> <a href='{self.url(f'fund/{top.slug}/')}'>{esc(top.name)}</a> "
+                           f"returned {pct(top.returns[y])} a year over {y} years, against a median of "
+                           f"{pct(med(f.returns[y] for f in ranked))}.")
+        if len(ranked) >= 8:
+            # The middle half (25th to 75th percentile), so a few dead plans with frozen NAVs can't stretch it.
+            lo, _, hi = statistics.quantiles([f.returns[y] for f in ranked], n=4)
+            spread = (hi - lo) * 100
+            verdict = ("Picking the fund matters a lot here." if spread >= 3 else
+                       "The choice of fund matters less than its cost here." if spread < 1 else
+                       "Picking the fund matters.")
+            reading.append(f"<strong>The spread.</strong> Over {y} years the middle half of funds returned between "
+                           f"{pct(lo)} and {pct(hi)} a year, a gap of {spread:.1f} points. {verdict}")
+        priced = [f for f in shown if f.ter is not None]
+        if priced and ter_m is not None:
+            cheap = min(priced, key=lambda f: f.ter)
+            reading.append(f"<strong>Losses.</strong> The median expense ratio is {pct(ter_m, digits=2)}; the cheapest is "
+                           f"<a href='{self.url(f'fund/{cheap.slug}/')}'>{esc(cheap.name)}</a> at {pct(cheap.ter, digits=2)}.")
+        if gap is not None:
+            reading.append(f"<strong>A costly partner.</strong> Regular plans here charge a median {gap * 100:.2f} points "
+                           f"a year more than their direct twins, for the same investments.")
+        young = len(shown) - sum(f.returns.get(5) is not None for f in shown)
+        if young * 2 > len(shown):
+            reading.append(f"<strong>A young sky.</strong> {young} of {len(shown)} funds have under 5 years of history, "
+                           "so long-term comparisons are thin.")
+        return self.kundli_section("Category", houses, reading, f"Category kundli for {shown[0].s.category}",
+                                   "The whole category, laid out like a birth chart")
 
     def fund_page(self, f: Fund, funds: dict[int, Fund], vs: list[Versus] | None = None) -> str:
         s = f.s
@@ -672,6 +747,9 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         if f.cleaned.get("splits"):
             notes.append("Earlier NAVs are adjusted for unit splits on "
                          + ", ".join(f"{d} ({k}-for-1)" for d, k in f.cleaned["splits"]) + ".")
+        if f.cleaned.get("consolidations"):
+            notes.append("Earlier NAVs are adjusted for unit consolidations on "
+                         + ", ".join(f"{d} ({k}-to-1)" for d, k in f.cleaned["consolidations"]) + ".")
         notes_html = f"<p class='note'>{' '.join(notes)}</p>" if notes else ""
         change = ""
         if f.change1d is not None:
@@ -758,6 +836,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   {inr(SIP_MONTHLY)}/month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) is worth today.</p>
   {best_link}
 </header>
+{self.category_kundli(shown, members) if shown else ""}
 <input class="form-control filter js-filter" type="search" placeholder="Filter by fund or fund house" aria-label="Filter funds">
 <div class="table-wrap"><table class="table table-hover align-middle mb-0 rank js-sortable"><thead><tr><th class='num'>#</th><th>Fund</th>
 {''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th><th class='num'>Expense ratio</th><th class='num'>Fund size</th></tr></thead>

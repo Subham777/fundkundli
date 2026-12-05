@@ -131,14 +131,18 @@ def infer_plan(plan_col: str, option_col: str, name: str) -> str | None:
     return None
 
 
-def infer_option(option_col: str, name: str) -> str:
+def infer_option(option_col: str, name: str, reinvest_isin: bool = False) -> str:
     """'growth' when the NAV includes all returns, 'income' when payouts are taken out of it."""
     text = option_col or name
     if _INCOME_WORDS.search(text):
         return "income"
-    if _GROWTH_WORD.search(text) or not option_col:
-        # Blank option on a name without payout words: a single-option scheme (ETFs, many index funds).
+    if _GROWTH_WORD.search(text):
         return "growth"
+    if not option_col:
+        # No option word anywhere. AMFI lists some IDCW plans under the bare fund name; they give themselves
+        # away with a dividend-reinvestment ISIN (the file's third column), which growth plans don't have.
+        # Otherwise it is a single-option scheme (ETFs, many index funds).
+        return "income" if reinvest_isin else "growth"
     return "income"
 
 
@@ -175,7 +179,7 @@ def parse_latest(text: str) -> list[Scheme]:
             asset_class=asset,
             category=category,
             plan=infer_plan(plan_col, option_col, name),
-            option=infer_option(option_col, name),
+            option=infer_option(option_col, name, reinvest_isin=bool(isin2) and isin2 != "-"),
             option_label=clean(option_col),
             isin=isin,
             nav=nav_val if nav_val and nav_val > 0 else None,
