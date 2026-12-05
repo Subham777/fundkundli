@@ -4,7 +4,7 @@ The issue is whatever the last nightly build published (newsletter/latest/ on th
 latest NAVs. Safety checks: refuses data older than MAX_AGE_DAYS, and never sends the same week's campaign twice.
 
 Environment: BREVO_API_KEY (secret), BREVO_LIST_ID, NEWSLETTER_SENDER_EMAIL (a sender verified in Brevo),
-NEWSLETTER_SENDER_NAME (optional).
+NEWSLETTER_SENDER_NAME (optional), NEWSLETTER_REPLY_TO (optional; default REPLY_TO).
 
 Usage:  python -m pipeline.send_newsletter --site https://fundkundli.in [--test-to you@example.com] [--dry-run]
 """
@@ -20,6 +20,7 @@ import urllib.request
 
 API = "https://api.brevo.com/v3"
 MAX_AGE_DAYS = 4
+REPLY_TO = "fundkundli@gmail.com"   # the sender's domain has no mailbox, so replies go here
 
 
 def fetch(url: str) -> bytes:
@@ -65,6 +66,7 @@ def main(argv: list[str] | None = None) -> None:
     key = os.environ.get("BREVO_API_KEY") or sys.exit("BREVO_API_KEY is not set")
     sender = {"name": os.environ.get("NEWSLETTER_SENDER_NAME") or "Fund Kundli",
               "email": os.environ.get("NEWSLETTER_SENDER_EMAIL") or sys.exit("NEWSLETTER_SENDER_EMAIL is not set")}
+    reply_to = os.environ.get("NEWSLETTER_REPLY_TO") or REPLY_TO
     list_id = int(os.environ.get("BREVO_LIST_ID") or sys.exit("BREVO_LIST_ID is not set"))
 
     recent = brevo("GET", "/emailCampaigns?type=classic&limit=50&offset=0&sort=desc", key).get("campaigns", [])
@@ -74,7 +76,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     campaign = brevo("POST", "/emailCampaigns", key, {
         "name": name, "subject": meta["subject"], "previewText": meta["preview"], "sender": sender,
-        "htmlContent": html, "recipients": {"listIds": [list_id]}})
+        "replyTo": reply_to, "htmlContent": html, "recipients": {"listIds": [list_id]}})
     cid = campaign["id"]
     if args.test_to:
         brevo("POST", f"/emailCampaigns/{cid}/sendTest", key, {"emailTo": [args.test_to]})
