@@ -45,6 +45,8 @@ WEB_DIR = ROOT / "web"
 DIST = ROOT / "dist"
 SITE_NAME = "Fund Kundli"
 CONTACT_EMAIL = "fundkundli@gmail.com"
+OWNER_NAME = "Subham Saurabh"
+OWNER_LINKEDIN = "https://www.linkedin.com/in/subham-saurabh77/"   # full profile URL; the About page links the name when set
 ACTIVE_DAYS = 7
 NAV_SCALE = 10_000
 PERIODS = (1, 3, 5, 10)
@@ -468,6 +470,8 @@ unsubscribe link. We never share your address.</p>"""
 </section>"""
 
     def about(self, n_funds: int) -> str:
+        owner = (f'<a href="{OWNER_LINKEDIN}" rel="noopener" target="_blank">{OWNER_NAME}</a> (LinkedIn)'
+                 if OWNER_LINKEDIN else OWNER_NAME)
         body = f"""
 <h1>About {SITE_NAME}</h1>
 <p class="lead">{SITE_NAME} is a free tool for checking Indian mutual funds: returns, SIP results and the real
@@ -488,6 +492,8 @@ split are adjusted so returns reflect the investment, not the number of units.</
 <h2>Not investment advice</h2>
 <p>{SITE_NAME} is an independent project, not affiliated with AMFI, SEBI or any fund house, and not a SEBI-registered
 adviser. Past returns do not predict future returns. Talk to a registered adviser before you invest.</p>
+<h2>Who runs it</h2>
+<p>{SITE_NAME} is built and run by {owner}, as an independent project.</p>
 <h2>Contact</h2>
 <p>Found a wrong number, or want a feature? Write to <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p>"""
         return self.page("about/", f"About {SITE_NAME}", f"How {SITE_NAME} calculates fund returns and where the data comes from.",
