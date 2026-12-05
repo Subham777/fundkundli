@@ -266,7 +266,8 @@ class Renderer:
             "{{as_of}}": self.as_of.strftime("%d %b %Y"),
             "{{page_data}}": esc(json.dumps(data)),
             "{{head_extra}}": self.head_extra(),
-            "{{newsletter}}": self.subscribe_form("foot") if page_type != "newsletter" else "",
+            # One sign-up form per page: the footer form only where the page has none of its own.
+            "{{newsletter}}": "" if "js-subscribe" in body else self.subscribe_form("foot"),
             "{{body}}": body,
         }.items():
             out = out.replace(key, value)
