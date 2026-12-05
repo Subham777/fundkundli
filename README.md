@@ -7,6 +7,8 @@ Search any of ~4,000 open-ended funds and see:
 - **Returns** over 1, 3, 5 and 10 years, with the fund's rank in its category
 - **SIP calculator** on real daily NAVs: pick an amount and a start month, get the value today and your XIRR
 - **Direct vs regular**: what the regular plan's commission has actually cost on the same SIP
+- **Expense ratio and fund size** of every fund, against its category median (`pipeline/costs.py`, from AMFI's daily
+  TER disclosures and quarterly average AUM; `python -m pipeline.fetch costs`)
 - **Compare** up to four funds on one chart and one table
 - **Category rankings** for every SEBI category, with what a ₹10,000/month SIP over 5 years became
 - **Capital gains and tax harvesting** (`/capital-gains/`): import a CAS to see gains booked this financial year, the

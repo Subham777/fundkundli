@@ -190,6 +190,7 @@ a.card:hover { border-color: rgb(34 211 238 / .45); transform: translateY(-2px);
 .kpi-label { font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 650; }
 .kpi-value { font-family: var(--mono); font-size: 1.65rem; font-weight: 700; margin: 4px 0 2px; letter-spacing: -.03em; }
 .kpi-sub { font-size: .78rem; color: var(--muted); }
+.kpi-value.kpi-size { font-size: 1.3rem; white-space: nowrap; margin-top: 10px; }
 .banner { display: flex; flex-direction: column; gap: 4px; padding: 20px 24px;
   background: linear-gradient(120deg, rgb(34 211 238 / .1), rgb(167 139 250 / .08)); border-color: rgb(34 211 238 / .25); }
 .banner-label { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 650; }

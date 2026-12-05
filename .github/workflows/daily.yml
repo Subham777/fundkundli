@@ -47,6 +47,10 @@ jobs:
             python -m pipeline.fetch history --since 2013-01-01
           fi
 
+      # Expense ratios and fund sizes are extras: if AMFI's API is down, the site builds without them tonight.
+      - name: Download expense ratios and fund sizes
+        run: python -m pipeline.fetch costs || echo "::warning::Could not download expense ratios / fund sizes"
+
       # Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
       #   SITE_URL  your custom domain, e.g. https://example.in  (site then served at "/")
       #   ADSENSE   your AdSense publisher ID, e.g. ca-pub-1234567890123456

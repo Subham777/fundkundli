@@ -552,12 +552,13 @@
       lineChart(chart, series, { fmt: (v) => "₹" + v.toFixed(0), tipFmt: (v) => "₹" + v.toFixed(1), quiet });
       const sipYears = years ?? Math.floor((last - common) / 365.25);
       const sipStart = Math.max(common, yearsAgo(last, Math.max(1, sipYears)));
-      const head = h("tr", {}, h("th", {}, "Fund"), ...["1Y", "3Y", "5Y", "10Y"].map((t) => h("th", { class: "num" }, t)),
+      const head = h("tr", {}, h("th", {}, "Fund"), ...["1Y", "3Y", "5Y", "10Y", "Expense ratio"].map((t) => h("th", { class: "num" }, t)),
         h("th", { class: "num" }, `SIP since ${fmtDay(sipStart, { month: "short", year: "numeric" })}`), h("th", { class: "num" }, "SIP XIRR"));
       const rows = codes.map((c, i) => {
         const f = byCode.get(c), r = simulate(all[i], monthly, sipStart, { endDay: last });
         return h("tr", { style: `--i:${i}` }, h("td", {}, h("span", { style: `color:${COLORS[i]}` }, "● "), h("a", { href: fundUrl(f) }, f.name)),
           ...[f.r1, f.r3, f.r5, f.r10].map((x) => h("td", { class: "num" }, pct(x))),
+          h("td", { class: "num" }, f.ter == null ? "–" : (f.ter * 100).toFixed(2) + "%"),
           h("td", { class: "num" }, inr(r.value)), h("td", { class: "num" }, r.span >= 365 ? pct(r.xirr) : "–"));
       });
       const prev = new Map($$("tbody td.num", table).map((td, k) => [k, td.textContent]));

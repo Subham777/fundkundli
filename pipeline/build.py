@@ -29,6 +29,7 @@ import duckdb
 from pipeline import amfi
 from pipeline.best import TOP_N, BestList, best_lists, plural_name
 from pipeline.calculators import Calculator, build_calculators, calc_widget, category_rates
+from pipeline.costs import crore, load_costs, ter_of
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
 from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.gains import RULES as TAX_RULES
@@ -62,6 +63,9 @@ class Fund:
     sip5_invested: float | None = None
     change1d: float | None = None
     cleaned: dict = field(default_factory=dict)
+    ter: float | None = None          # total expense ratio of this plan, a fraction (0.0068 = 0.68%)
+    aum: float | None = None          # scheme size, ₹ crore (average AUM over the latest quarter)
+    ter_peer: tuple[float, float, float] | None = None  # (median TER of same-plan peers, share costlier, share cheaper)
 
     @property
     def name(self) -> str:
@@ -212,6 +216,20 @@ def rank_in_category(funds: dict[int, Fund]) -> None:
                 f.ranks[y] = (i, len(ranked))
 
 
+def ter_peers(funds: dict[int, Fund]) -> None:
+    """For each fund with an expense ratio: the category median among the same plan type, and the share of those
+    peers that cost more."""
+    peers: dict[tuple, list[float]] = defaultdict(list)
+    for f in funds.values():
+        if f.ter is not None:
+            peers[(f.cat_slug, f.s.plan or "")].append(f.ter)
+    for f in funds.values():
+        xs = peers.get((f.cat_slug, f.s.plan or ""), [])
+        if f.ter is not None and len(xs) >= 5:
+            n = len(xs) - 1
+            f.ter_peer = (statistics.median(xs), sum(x > f.ter for x in xs) / n, sum(x < f.ter for x in xs) / n)
+
+
 def direct_regular_gap(funds: dict[int, Fund], years: int = 5) -> dict | None:
     gaps = []
     for f in funds.values():
@@ -236,6 +254,7 @@ class Renderer:
         self.as_of = as_of
         self.best_by_cat: dict[str, BestList] = {}  # set by build() before pages that link to the lists
         self.partners: list[dict] = []
+        self.aum_period: str | None = None   # e.g. "July - September 2026", the quarter fund sizes average over
         self.newsletter_form: str | None = None  # Brevo sign-up form URL; none = no sign-up forms  # broker referral links from web/partners.json; none = no boxes
         self.layout = (WEB_DIR / "layout.html").read_text()
         # Cache-busting tag for CSS/JS URLs: GitHub Pages caches files for 10 minutes, and an old app.js
@@ -431,9 +450,48 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         for y in PERIODS:
             r, rank = f.returns.get(y), f.ranks.get(y)
             sub = f"Rank {rank[0]} of {rank[1]}" if rank else "Not enough history"
-            tiles.append(f"<div class='col-6 col-md-3'><div class='kpi h-100'><div class='kpi-label'>{y}Y return</div>"
+            tiles.append(f"<div class='col-6 col-md-4 col-xl-2'><div class='kpi h-100'><div class='kpi-label'>{y}Y return</div>"
                          f"<div class='kpi-value {tone(r)}'>{pct(r)}</div><div class='kpi-sub'>{sub}</div></div></div>")
+        if f.ter is not None:
+            sub = f"Category median {pct(f.ter_peer[0], digits=2)}" if f.ter_peer else "A year, taken from the NAV"
+            tiles.append(f"<div class='col-6 col-md-4 col-xl-2'><div class='kpi h-100'><div class='kpi-label'>Expense ratio</div>"
+                         f"<div class='kpi-value'>{pct(f.ter, digits=2)}</div><div class='kpi-sub'>{sub}</div></div></div>")
+        if f.aum is not None:
+            tiles.append(f"<div class='col-6 col-md-4 col-xl-2'><div class='kpi h-100'><div class='kpi-label'>Fund size</div>"
+                         f"<div class='kpi-value kpi-size'>{crore(f.aum)}</div><div class='kpi-sub'>Average, {esc(self.short_quarter())}</div></div></div>")
         return "<div class='row g-3 kpis'>" + "".join(tiles) + "</div>"
+
+    def short_quarter(self) -> str:
+        """'July - September 2026' -> 'Jul–Sep 2026'."""
+        m = re.fullmatch(r"(\w{3})\w* - (\w{3})\w* (\d{4})", self.aum_period or "")
+        return f"{m[1]}–{m[2]} {m[3]}" if m else (self.aum_period or "")
+
+    def cost_paragraph(self, f: Fund, pair: Fund | None) -> str:
+        """One paragraph on what the fund costs, for the fund page."""
+        if f.ter is None:
+            return ""
+        s = f"{esc(f.name)} charges <strong>{pct(f.ter, digits=2)}</strong> a year (total expense ratio), taken out of the NAV"
+        if f.ter_peer:
+            med, costlier, cheaper = f.ter_peer
+            plan = (f.s.plan or "single-plan").lower()
+            s += f", against a median of {pct(med, digits=2)} for {plan} plans in the {esc(f.s.category)} category"
+            if costlier >= 0.995:
+                s += ": the lowest of them all"
+            elif cheaper >= 0.995:
+                s += ": the highest of them all"
+            else:
+                s += (f": cheaper than {costlier:.0%} of them" if f.ter <= med
+                      else f": costlier than {cheaper:.0%} of them")
+        s += "."
+        if pair and pair.ter is not None and f.ter is not None and f.s.plan in ("Direct", "Regular"):
+            d, r = (f, pair) if f.s.plan == "Direct" else (pair, f)
+            if r.ter > d.ter:
+                s += (f" The regular plan costs {pct(r.ter, digits=2)}, {(r.ter - d.ter) * 100:.2f} points more a year "
+                      f"than the direct plan's {pct(d.ter, digits=2)}: on ₹10 lakh that is about "
+                      f"{inr((r.ter - d.ter) * 1_000_000)} a year, before compounding.")
+        if f.aum is not None:
+            s += f" The fund manages about {crore(f.aum)} across all its plans (average for {esc(self.short_quarter())})."
+        return f"<section class='card'><div class='card-head'><h2>Costs and size</h2></div><p class='muted mb-0'>{s}</p></section>"
 
     def fund_page(self, f: Fund, funds: dict[int, Fund], vs: list[Versus] | None = None) -> str:
         s = f.s
@@ -497,6 +555,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   {self.kpi_tiles(f)}
 </header>
 {sip_html}
+{self.cost_paragraph(f, pair)}
 <section class="card">
   <div class="card-head"><h2>NAV history</h2><div class="ranges js-ranges"></div></div>
   <div class="js-chart chart" data-code="{s.code}"></div>
@@ -512,10 +571,13 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 {vs_html}
 <p class="note">Returns over 1 year are yearly averages (CAGR). Ranks compare {esc(s.plan or 'single-plan').lower()} plans in the same category.{best_link}</p>
 """
-        title = f"{f.name}: NAV, returns and SIP calculator"
+        title = (f"{f.name}: NAV, returns, expense ratio and SIP calculator" if f.ter is not None
+                 else f"{f.name}: NAV, returns and SIP calculator")
         r1, r5 = f.returns.get(1), f.returns.get(5)
+        costs = (f" Expense ratio {pct(f.ter, digits=2)}." if f.ter is not None else "") + \
+                (f" Fund size {crore(f.aum)}." if f.aum is not None else "")
         desc = (f"{f.name} ({s.category}). NAV ₹{s.nav:,.2f} on {s.nav_date:%d %b %Y}. 1-year return {pct(r1)}, "
-                f"5-year {pct(r5)} a year. Free SIP calculator from official AMFI data.")
+                f"5-year {pct(r5)} a year.{costs} Free SIP calculator from official AMFI data.")
         return self.page(f"fund/{f.slug}/", title, desc, body, "fund",
                          {"code": s.code, "name": f.name, "pair": f.pair})
 
@@ -530,7 +592,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
             f"<tr><td class='num muted'>{i}</td><td><a href='{self.url(f'fund/{f.slug}/')}'>{esc(f.name)}</a>"
             f"<div class='sub'>{esc(f.s.amc)}</div></td>"
             + "".join(f"<td class='num {tone(f.returns.get(y))}'>{pct(f.returns.get(y))}</td>" for y in PERIODS)
-            + f"<td class='num'>{inr(f.sip5)}</td></tr>"
+            + f"<td class='num'>{inr(f.sip5)}</td><td class='num'>{pct(f.ter, digits=2)}</td><td class='num'>{crore(f.aum)}</td></tr>"
             for i, f in enumerate(shown, 1))
         body = f"""
 <nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span>{esc(first.asset_class)}</nav>
@@ -543,9 +605,10 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 </header>
 <input class="form-control filter js-filter" type="search" placeholder="Filter by fund or fund house" aria-label="Filter funds">
 <div class="table-wrap"><table class="table table-hover align-middle mb-0 rank js-sortable"><thead><tr><th class='num'>#</th><th>Fund</th>
-{''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th></tr></thead>
+{''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th><th class='num'>Expense ratio</th><th class='num'>Fund size</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
-<p class="note">Past returns do not predict future returns. Click a column to sort.</p>"""
+<p class="note">Past returns do not predict future returns. Click a column to sort; sort by expense ratio to find the
+cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period or 'the latest quarter')}, all plans together.</p>"""
         if vs:
             body += f"<section><div class='section-head'><h2>Head to head</h2></div>{self.versus_links(vs)}</section>"
         title = f"{first.category} mutual funds ranked by returns ({self.as_of:%b %Y})"
@@ -745,7 +808,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
             f"<div class='sub'>{esc(f.s.amc)}</div></td>"
             + "".join(f"<td class='num {tone(f.returns.get(y))}{' strong' if y == P else ''}'>{pct(f.returns.get(y))}</td>"
                       for y in PERIODS)
-            + f"<td class='num'>{inr(f.sip5)}</td></tr>"
+            + f"<td class='num'>{inr(f.sip5)}</td><td class='num'>{pct(f.ter, digits=2)}</td></tr>"
             for i, f in enumerate(top, 1))
 
         profiles = []
@@ -766,6 +829,9 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
             if f.sip5 is not None:
                 lines.append(f"A {inr(SIP_MONTHLY)} monthly SIP for the last {SIP_YEARS} years "
                              f"({inr(f.sip5_invested)} invested) would be worth <strong>{inr(f.sip5)}</strong> today.")
+            if f.ter is not None:
+                size = f" and manages {crore(f.aum)}" if f.aum is not None else ""
+                lines.append(f"It charges {pct(f.ter, digits=2)} a year{size}.")
             reg = funds.get(f.pair) if f.pair else None
             if reg and reg.returns.get(P) is not None:
                 g = r - reg.returns[P]
@@ -838,7 +904,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   </div>
 </section>
 <div class="table-wrap"><table class="table table-hover align-middle mb-0 rank js-sortable"><thead><tr><th class='num'>#</th><th>Fund</th>
-{''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th></tr></thead>
+{''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th><th class='num'>Expense ratio</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
 <p class="note">Yearly returns (CAGR) of the growth option. Ranked by the {P}Y column. The last column is what
 {inr(SIP_MONTHLY)}/month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) is worth today.</p>
@@ -1025,6 +1091,9 @@ groups track different markets and can't be compared on return alone. Past retur
         if fa.sip5 is not None and fb.sip5 is not None:
             score.append((f"{inr(SIP_MONTHLY)}/month SIP for {SIP_YEARS} years", inr(fa.sip5), inr(fb.sip5),
                           fa.sip5, fb.sip5, True, "the SIP result"))
+        if fa.ter is not None and fb.ter is not None:
+            score.append(("Expense ratio (a year)", pct(fa.ter, digits=2), pct(fb.ter, digits=2), fa.ter, fb.ter, False,
+                          "lower costs"))
 
         def ahead(x, y, higher):
             if round(x, 4) == round(y, 4):
@@ -1058,6 +1127,11 @@ groups track different markets and can't be compared on return alone. Past retur
             f"<tr><td>{y} year{'s' if y > 1 else ''}</td>"
             + "".join(f"<td class='num {tone(f.returns.get(y))}'>{pct(f.returns.get(y))}{rank(f, y)}</td>" for f in (fa, fb))
             + "</tr>" for y in PERIODS)
+        if fa.ter is not None and fb.ter is not None:
+            ret_rows += ("<tr><td>Expense ratio</td>" + "".join(
+                f"<td class='num'>{pct(f.ter, digits=2)}</td>" for f in (fa, fb)) + "</tr>")
+        if fa.aum is not None and fb.aum is not None:
+            ret_rows += ("<tr><td>Fund size</td>" + "".join(f"<td class='num'>{crore(f.aum)}</td>" for f in (fa, fb)) + "</tr>")
 
         # Calendar years
         cal_html = ""
@@ -1170,7 +1244,8 @@ end from {first:%b %Y} to {last:%b %Y}, the yearly return over the {ROLL_YEARS} 
 <section class="card"><div class="js-vs" data-codes="{fa.s.code},{fb.s.code}" data-names="{an}|{bn}"></div></section>
 <article class="prose">
   <h2>Returns</h2>
-  <p>Yearly average returns (CAGR) to {self.as_of:%d %b %Y}, with each fund's rank among direct plans in the category.</p>
+  <p>Yearly average returns (CAGR) to {self.as_of:%d %b %Y}, with each fund's rank among direct plans in the category,
+  then what each fund charges and how much it manages.</p>
   <div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Period</th><th class='num'><a href="{self.url(f'fund/{fa.slug}/')}">{an}</a></th><th class='num'><a href="{self.url(f'fund/{fb.slug}/')}">{bn}</a></th></tr></thead>
   <tbody>{ret_rows}</tbody></table></div>
   {cal_html}
@@ -1384,6 +1459,12 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     as_of = max(f.s.nav_date for f in funds.values())
     pairs = pair_plans(funds)
     print(f"universe: {len(funds)} funds, {pairs} direct/regular pairs, NAVs as of {as_of}")
+    ter, aum_period, sizes = load_costs(RAW_DIR / "costs")
+    for f in funds.values():
+        f.ter, f.aum = ter_of(f, ter), sizes.size_of(f.s.code, f.pair)
+    ter_peers(funds)
+    print(f"costs: expense ratio for {sum(f.ter is not None for f in funds.values())} funds, "
+          f"size for {sum(f.aum is not None for f in funds.values())} ({aum_period or 'no AUM file'})")
 
     parquet = DATA_DIR / "nav.parquet"
     rows = load_history(funds, parquet)
@@ -1399,18 +1480,20 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     gap = direct_regular_gap(funds)
 
     fields = ["code", "name", "amc", "asset", "category", "plan", "pair", "nav", "navDate",
-              "r1", "r3", "r5", "r10", "start", "slug", "cat", "tax"]
+              "r1", "r3", "r5", "r10", "start", "slug", "cat", "tax", "ter", "aum"]
     rows_out = [[f.s.code, f.name, f.s.amc, f.s.asset_class, f.s.category, f.s.plan, f.pair, f.s.nav,
                  f.s.nav_date.isoformat(), *[None if f.returns.get(y) is None else round(f.returns[y], 5)
                                              for y in PERIODS],
                  f.start.isoformat() if f.start else None, f.slug, f.cat_slug,
-                 tax_class(f.s.asset_class, f.s.category, f.name)]
+                 tax_class(f.s.asset_class, f.s.category, f.name),
+                 None if f.ter is None else round(f.ter, 5), None if f.aum is None else round(f.aum)]
                 for f in sorted(funds.values(), key=lambda f: f.name)]
     write(DIST / "data" / "isin.json", json.dumps(isin_map(schemes, funds), separators=(",", ":")))
     write(DIST / "data" / "funds.json", json.dumps({"asOf": as_of.isoformat(), "fields": fields, "funds": rows_out},
                                                     separators=(",", ":")))
 
     r = Renderer(base, site_url, as_of, adsense, agent_url)
+    r.aum_period = aum_period
     r.newsletter_form = newsletter_form
     r.partners = load_partners(WEB_DIR / "partners.json")
     print(f"referral partners: {len(r.partners)}")
