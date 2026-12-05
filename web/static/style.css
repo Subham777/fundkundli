@@ -671,6 +671,88 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 /* Small chart mark before section headings */
 .section-head h2::before { content: ""; display: inline-block; width: .72em; height: .72em; margin-right: .45em; vertical-align: .02em;
   background: var(--grad); -webkit-mask: var(--kundli-lines) center / contain no-repeat; mask: var(--kundli-lines) center / contain no-repeat; opacity: .9; }
+/* Starfield behind the home hero: faint still stars, a few that twinkle */
+.hero-split { position: relative; isolation: isolate; }
+.hero-split::before, .hero-split::after { content: ""; position: absolute; inset: -24px -32px; z-index: -1; pointer-events: none; }
+.hero-split::before { background:
+    radial-gradient(1.5px 1.5px at 47.6% 64.8%, rgb(79 209 232 / 0.4) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 97.7% 48.4%, rgb(90 169 245 / 0.51) 40%, transparent),
+    radial-gradient(1.1px 1.1px at 55.6% 65.2%, rgb(90 169 245 / 0.5) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 34.6% 22.8%, rgb(169 139 245 / 0.42) 40%, transparent),
+    radial-gradient(1.1px 1.1px at 67.4% 78.0%, rgb(90 169 245 / 0.67) 40%, transparent),
+    radial-gradient(1.8px 1.8px at 10.7% 95.8%, rgb(232 236 244 / 0.39) 40%, transparent),
+    radial-gradient(1.7px 1.7px at 95.2% 53.7%, rgb(79 209 232 / 0.55) 40%, transparent),
+    radial-gradient(1.1px 1.1px at 55.3% 50.7%, rgb(232 236 244 / 0.56) 40%, transparent),
+    radial-gradient(1.0px 1.0px at 47.8% 39.2%, rgb(90 169 245 / 0.6) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 95.7% 65.4%, rgb(232 236 244 / 0.48) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 66.7% 13.7%, rgb(90 169 245 / 0.48) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 4.7% 80.3%, rgb(90 169 245 / 0.53) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 66.9% 7.1%, rgb(90 169 245 / 0.56) 40%, transparent),
+    radial-gradient(1.0px 1.0px at 19.1% 68.4%, rgb(169 139 245 / 0.45) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 59.8% 71.2%, rgb(169 139 245 / 0.48) 40%, transparent),
+    radial-gradient(1.8px 1.8px at 29.1% 47.8%, rgb(90 169 245 / 0.52) 40%, transparent),
+    radial-gradient(1.1px 1.1px at 46.6% 54.6%, rgb(90 169 245 / 0.62) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 89.6% 3.6%, rgb(169 139 245 / 0.62) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 19.2% 77.7%, rgb(79 209 232 / 0.44) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 96.4% 96.9%, rgb(169 139 245 / 0.36) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 86.7% 65.8%, rgb(232 236 244 / 0.39) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 49.0% 36.3%, rgb(90 169 245 / 0.51) 40%, transparent),
+    radial-gradient(1.0px 1.0px at 45.1% 61.0%, rgb(232 236 244 / 0.47) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 69.7% 23.1%, rgb(79 209 232 / 0.44) 40%, transparent),
+    radial-gradient(1.7px 1.7px at 68.6% 15.4%, rgb(90 169 245 / 0.5) 40%, transparent),
+    radial-gradient(1.0px 1.0px at 21.2% 47.3%, rgb(169 139 245 / 0.55) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 75.0% 42.3%, rgb(90 169 245 / 0.67) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 57.7% 35.7%, rgb(90 169 245 / 0.61) 40%, transparent),
+    radial-gradient(1.7px 1.7px at 3.6% 69.8%, rgb(79 209 232 / 0.63) 40%, transparent),
+    radial-gradient(1.6px 1.6px at 89.4% 53.3%, rgb(79 209 232 / 0.48) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 70.2% 20.8%, rgb(232 236 244 / 0.63) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 61.7% 14.7%, rgb(232 236 244 / 0.6) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 57.7% 9.7%, rgb(169 139 245 / 0.38) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 15.6% 11.5%, rgb(232 236 244 / 0.59) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 37.1% 5.8%, rgb(90 169 245 / 0.51) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 7.4% 58.9%, rgb(79 209 232 / 0.66) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 92.6% 3.7%, rgb(90 169 245 / 0.45) 40%, transparent),
+    radial-gradient(1.4px 1.4px at 68.1% 30.8%, rgb(169 139 245 / 0.4) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 17.6% 46.7%, rgb(90 169 245 / 0.65) 40%, transparent),
+    radial-gradient(1.0px 1.0px at 46.2% 76.8%, rgb(232 236 244 / 0.62) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 53.6% 74.6%, rgb(79 209 232 / 0.59) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 95.4% 55.1%, rgb(79 209 232 / 0.47) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 32.9% 50.0%, rgb(90 169 245 / 0.46) 40%, transparent),
+    radial-gradient(1.1px 1.1px at 47.8% 78.3%, rgb(232 236 244 / 0.52) 40%, transparent),
+    radial-gradient(1.7px 1.7px at 79.1% 29.8%, rgb(232 236 244 / 0.56) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 80.0% 77.2%, rgb(169 139 245 / 0.4) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 63.5% 82.2%, rgb(232 236 244 / 0.62) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 42.7% 64.9%, rgb(232 236 244 / 0.62) 40%, transparent),
+    radial-gradient(1.6px 1.6px at 38.9% 40.6%, rgb(90 169 245 / 0.41) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 82.2% 13.3%, rgb(169 139 245 / 0.66) 40%, transparent),
+    radial-gradient(1.6px 1.6px at 96.1% 89.0%, rgb(169 139 245 / 0.65) 40%, transparent),
+    radial-gradient(1.7px 1.7px at 82.0% 22.9%, rgb(169 139 245 / 0.36) 40%, transparent),
+    radial-gradient(1.2px 1.2px at 6.1% 79.2%, rgb(169 139 245 / 0.42) 40%, transparent),
+    radial-gradient(1.6px 1.6px at 91.0% 95.3%, rgb(79 209 232 / 0.54) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 60.3% 12.6%, rgb(232 236 244 / 0.54) 40%, transparent),
+    radial-gradient(1.1px 1.1px at 11.4% 3.6%, rgb(232 236 244 / 0.49) 40%, transparent),
+    radial-gradient(1.5px 1.5px at 63.0% 46.9%, rgb(232 236 244 / 0.49) 40%, transparent),
+    radial-gradient(1.7px 1.7px at 87.7% 5.6%, rgb(90 169 245 / 0.36) 40%, transparent),
+    radial-gradient(1.6px 1.6px at 49.2% 83.4%, rgb(232 236 244 / 0.68) 40%, transparent),
+    radial-gradient(1.3px 1.3px at 54.7% 93.5%, rgb(90 169 245 / 0.38) 40%, transparent); }
+.hero-split::after { background:
+    radial-gradient(2.1px 2.1px at 35.4% 24.8%, rgb(79 209 232 / 0.95) 40%, transparent),
+    radial-gradient(2.3px 2.3px at 91.6% 5.9%, rgb(79 209 232 / 0.89) 40%, transparent),
+    radial-gradient(2.4px 2.4px at 58.9% 58.2%, rgb(232 236 244 / 0.91) 40%, transparent),
+    radial-gradient(2.2px 2.2px at 74.7% 42.8%, rgb(90 169 245 / 0.83) 40%, transparent),
+    radial-gradient(2.1px 2.1px at 39.5% 64.7%, rgb(169 139 245 / 0.76) 40%, transparent),
+    radial-gradient(2.2px 2.2px at 15.6% 14.5%, rgb(169 139 245 / 0.78) 40%, transparent),
+    radial-gradient(2.2px 2.2px at 3.2% 24.5%, rgb(232 236 244 / 0.93) 40%, transparent),
+    radial-gradient(2.1px 2.1px at 74.7% 34.9%, rgb(232 236 244 / 0.97) 40%, transparent),
+    radial-gradient(2.3px 2.3px at 34.9% 86.6%, rgb(79 209 232 / 0.9) 40%, transparent),
+    radial-gradient(2.3px 2.3px at 24.1% 39.2%, rgb(232 236 244 / 0.78) 40%, transparent),
+    radial-gradient(2.1px 2.1px at 73.5% 26.7%, rgb(232 236 244 / 0.78) 40%, transparent),
+    radial-gradient(2.3px 2.3px at 18.6% 54.5%, rgb(232 236 244 / 0.89) 40%, transparent),
+    radial-gradient(2.5px 2.5px at 34.2% 38.2%, rgb(232 236 244 / 0.98) 40%, transparent),
+    radial-gradient(2.5px 2.5px at 8.8% 61.7%, rgb(169 139 245 / 0.99) 40%, transparent);
+  animation: star-twinkle 5s ease-in-out infinite alternate; }
+@keyframes star-twinkle { from { opacity: .25; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .hero-split::after { animation: none; opacity: .7; } }
 html, body { overflow-x: clip; }   /* the hero's chart may reach past the page edge */
 
 /* Watermark in the footer */
