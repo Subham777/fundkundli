@@ -80,7 +80,7 @@ p { margin: 0 0 1em; }
   -webkit-backdrop-filter: blur(14px) saturate(140%); border-bottom: 1px solid var(--line); min-height: 62px; }
 .brand { display: flex; gap: 10px; align-items: center; font-weight: 750; color: var(--text); letter-spacing: -.02em; font-size: 1.1rem; }
 .brand:hover { color: var(--text); }
-.brand img { filter: drop-shadow(0 0 10px rgb(34 211 238 / .45)); }
+.brand img { filter: drop-shadow(0 0 6px rgb(34 211 238 / .35)); }
 .top .nav-link { color: var(--muted); padding: 7px 14px !important; border-radius: 999px; font-size: .92rem; font-weight: 550; }
 .top .nav-link:hover, .top .nav-link:focus { color: var(--text); background: var(--surface-2); }
 .top .navbar-toggler { border-color: var(--line-2); }

@@ -232,6 +232,12 @@ def ter_peers(funds: dict[int, Fund]) -> None:
             f.ter_peer = (statistics.median(xs), sum(x > f.ter for x in xs) / n, sum(x < f.ter for x in xs) / n)
 
 
+def median_of(xs) -> float | None:
+    """Median of the values that exist, or None."""
+    xs = [x for x in xs if x is not None]
+    return statistics.median(xs) if xs else None
+
+
 def wrap_words(text: str, width: int, lines: int = 2) -> list[str]:
     """Split text into at most `lines` lines of about `width` characters, for SVG labels."""
     out: list[str] = []
@@ -651,44 +657,104 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   don't predict future ones, and no planet moves a NAV.</p></div></div>
 </section>"""
 
-    def category_kundli(self, shown: list[Fund], members: list[Fund]) -> str:
-        """The category's chart: medians over its direct and single-plan funds, so each fund counts once."""
-        def med(xs):
-            xs = [x for x in xs if x is not None]
-            return statistics.median(xs) if xs else None
+    @staticmethod
+    def regular_gap(group: list[Fund], by_code: dict[int, Fund]) -> float | None:
+        """Median extra expense ratio of the regular plans over their direct twins, for the direct plans in group."""
+        return median_of(by_code[f.pair].ter - f.ter for f in group
+                         if f.s.plan == "Direct" and f.pair in by_code and f.ter is not None
+                         and by_code[f.pair].ter is not None)
+
+    def group_houses(self, group: list[Fund], by_code: dict[int, Fund], lagna: list[str], rivals: list[str]):
+        """The 12 houses for a group of funds (a category, or a top-10 list): medians, so each fund counts once."""
+        med = median_of
 
         def ret(y):
-            r = med(f.returns.get(y) for f in shown)
+            r = med(f.returns.get(y) for f in group)
             return ([pct(r)] if r is not None else ["–"]), tone(r)
 
-        by_code = {f.s.code: f for f in members}
-        gaps = [by_code[f.pair].ter - f.ter for f in shown
-                if f.s.plan == "Direct" and f.pair in by_code and f.ter is not None and by_code[f.pair].ter is not None]
-        gap = med(gaps)
-        size = sum(f.aum for f in shown if f.aum)
-        sip_m = med(f.sip5 for f in shown)
-        ter_m = med(f.ter for f in shown)
-        today = med(f.change1d for f in shown)
-        amcs = len({f.s.amc for f in shown})
-        old = sum(f.returns.get(10) is not None for f in shown)
-        cat = re.sub(r"\s+Fund$", "", shown[0].s.category or "–")
+        gap = self.regular_gap(group, by_code)
+        size = sum(f.aum for f in group if f.aum)
+        sip_m = med(f.sip5 for f in group)
+        ter_m = med(f.ter for f in group)
+        today = med(f.change1d for f in group)
+        amcs = len({f.s.amc for f in group})
+        old = sum(f.returns.get(10) is not None for f in group)
         r1, t1 = ret(1)
         r5, t5 = ret(5)
         r10, t10 = ret(10)
-        houses = [
-            ("Lagna · self", wrap_words(cat, 15), "k-strong"),
+        return [
+            ("Lagna · self", lagna, "k-strong"),
             ("Wealth · size", [crore(size)] if size else ["–"], ""),
             ("Courage · 1Y", r1, t1),
             ("Home · AMCs", [f"{amcs} fund", "houses"] if amcs != 1 else ["1 fund house"], ""),
             ("Progeny · SIP", [inr(sip_m)] if sip_m is not None else ["–"], ""),
-            ("Rivals · funds", [f"{len(shown)} funds"], ""),
+            ("Rivals · funds", rivals, ""),
             ("Partner · regular", [f"+{gap * 100:.2f}% a year"] if gap is not None else ["No regular plans"], ""),
-            ("Longevity", [f"{old} of {len(shown)}", "have 10 yrs"], ""),
+            ("Longevity", [f"{old} of {len(group)}", "have 10 yrs"], ""),
             ("Fortune · 10Y", r10, t10),
             ("Career · 5Y", r5, t5),
             ("Gains · today", [pct(today, signed=True, digits=2)] if today is not None else ["–"], tone(today)),
             ("Losses · TER", [pct(ter_m, digits=2)] if ter_m is not None else ["–"], ""),
         ]
+
+    def best_kundli(self, b: BestList, funds: dict[int, Fund]) -> str:
+        """The top-10 list as one chart, read against the whole category."""
+        top, pool, P = b.top, b.pool, b.period
+        if len(top) < 3:
+            return ""
+        med = median_of
+        cat = re.sub(r"\s+Fund$", "", b.category or "–")
+        houses = self.group_houses(top, funds, [f"Top {len(top)}"] + wrap_words(cat, 15, lines=1),
+                                   [f"Top {len(top)}", f"of {len(pool)}"])
+        reading = []
+        t, c = med(f.returns[P] for f in top), med(f.returns[P] for f in pool)
+        if t is not None and c is not None:
+            reading.append(f"<strong>Their edge.</strong> The top {len(top)} returned a median {pct(t)} a year over "
+                           f"{P} years, {(t - c) * 100:.1f} points above the median of all {len(pool)} ranked funds "
+                           f"({pct(c)}).")
+        c1 = med(f.returns.get(1) for f in pool)
+        still = [f for f in top if f.returns.get(1) is not None]
+        if c1 is not None and len(still) >= 3:
+            k = sum(f.returns[1] > c1 for f in still)
+            verdict = ("all are still ahead" if k == len(still) else "most are still ahead" if k * 3 >= len(still) * 2 else
+                       "the lead has faded" if k * 3 < len(still) else "the picture is mixed")
+            reading.append(f"<strong>This year's transit.</strong> {k} of {len(still)} beat the category median over "
+                           f"the last 12 months: {verdict}.")
+        tt, ct = med(f.ter for f in top), med(f.ter for f in pool)
+        if tt is not None and ct is not None:
+            if pct(tt, digits=2) == pct(ct, digits=2):
+                reading.append(f"<strong>Even losses.</strong> Their median expense ratio is {pct(tt, digits=2)}, the "
+                               "same as the category's: they lead without being cheaper.")
+            else:
+                word, head = ("cheaper", "Light on losses.") if tt < ct else ("costlier", "Heavier on losses.")
+                reading.append(f"<strong>{head}</strong> Their median expense ratio is {pct(tt, digits=2)}, {word} "
+                               f"than the category's {pct(ct, digits=2)}.")
+        ts, cs = med(f.aum for f in top), med(f.aum for f in pool)
+        if ts is not None and cs is not None:
+            reading.append(f"<strong>Wealth.</strong> The median fund here manages {crore(ts)}, against {crore(cs)} "
+                           f"for the category: the leaders are {'bigger' if ts > cs else 'smaller'} than most.")
+        houses_n = defaultdict(int)
+        for f in top:
+            houses_n[f.s.amc] += 1
+        amc, n = max(houses_n.items(), key=lambda kv: kv[1])
+        if n >= 2:
+            house = esc(re.sub(r"\s+Mutual Fund$", "", amc))
+            reading.append(f"<strong>A strong house.</strong> {house} has {n} of the "
+                           f"top {len(top)}.")
+        else:
+            reading.append(f"<strong>No ruling house.</strong> The top {len(top)} come from {len(houses_n)} different "
+                           "fund houses.")
+        return self.kundli_section(f"Top {len(top)}", houses, reading, f"Kundli of the top {len(top)} {b.name}",
+                                   "The leaders as one chart, read against the category")
+
+    def category_kundli(self, shown: list[Fund], members: list[Fund]) -> str:
+        """The category's chart: medians over its direct and single-plan funds, so each fund counts once."""
+        med = median_of
+        by_code = {f.s.code: f for f in members}
+        gap = self.regular_gap(shown, by_code)
+        ter_m = med(f.ter for f in shown)
+        cat = re.sub(r"\s+Fund$", "", shown[0].s.category or "–")
+        houses = self.group_houses(shown, by_code, wrap_words(cat, 15), [f"{len(shown)} funds"])
 
         reading = []
         y = 5 if sum(f.returns.get(5) is not None for f in shown) >= 4 else 3
@@ -1256,6 +1322,7 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
 <tbody>{rows}</tbody></table></div>
 <p class="note">Yearly returns (CAGR) of the growth option. Ranked by the {P}Y column. The last column is what
 {inr(SIP_MONTHLY)}/month for {SIP_YEARS} years ({inr(SIP_MONTHLY * 12 * SIP_YEARS)} invested) is worth today.</p>
+{self.best_kundli(b, funds)}
 <article class="prose">
   <h2>The top {len(profiles)}, fund by fund</h2>
   {''.join(profiles)}
