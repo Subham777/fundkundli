@@ -637,3 +637,49 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .cat-group[open] summary::after { content: "–"; }
 .cat-group summary > span:first-child { flex: 1; }
 .cat-group .pills { padding-bottom: 16px; }
+
+/* ---------------------------------------------------------------- kundli touches
+   The North Indian birth chart (a square, its diagonals and the inner diamond) as the site's motif. */
+:root {
+  --kundli-lines: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M1 1H99V99H1Z M1 1L99 99 M99 1L1 99 M50 1L99 50L50 99L1 50Z' fill='none' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E");
+  --kundli-fine: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M.5 .5H99.5V99.5H.5Z M.5 .5L99.5 99.5 M99.5 .5L.5 99.5 M50 .5L99.5 50L50 99.5L.5 50Z' fill='none' stroke='%23000' stroke-width='.35'/%3E%3C/svg%3E");
+}
+/* Fund kundli card */
+.kundli-wrap { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 32px; align-items: center; }
+.kundli { display: block; width: 100%; height: auto; font-family: var(--font); }
+.kundli .k-bg { fill: rgb(255 255 255 / .015); }
+.kundli .k-diamond { fill: url(#kg); opacity: .08; }
+.kundli .k-lines { fill: none; stroke: url(#kg); stroke-width: 1.5; stroke-linejoin: round; opacity: .85; }
+.kundli text { text-anchor: middle; }
+.kundli .k-label { fill: var(--muted); font-size: 8.6px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.kundli .k-num { fill: rgb(129 140 248 / .55); font-size: 9px; font-family: var(--mono); }
+.kundli .k-val { fill: var(--text); font-size: 12.5px; font-weight: 650; }
+.kundli .k-big { font-size: 14px; }
+.kundli .k-strong { fill: #c4b5fd; }
+.kundli .up { fill: var(--up); }
+.kundli .down { fill: var(--down); }
+.kundli-reading ul { list-style: none; padding: 0; margin: 0 0 14px; }
+.kundli-reading li { position: relative; padding: 0 0 10px 22px; color: var(--muted); }
+.kundli-reading li strong { color: var(--text); }
+.kundli-reading li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 9px; height: 9px;
+  background: var(--grad); transform: rotate(45deg); border-radius: 2px; }
+@media (max-width: 767.98px) { .kundli-wrap { grid-template-columns: minmax(0, 1fr); gap: 20px; } .kundli { max-width: 400px; margin: 0 auto; } }
+
+/* Small chart mark before section headings */
+.section-head h2::before { content: ""; display: inline-block; width: .72em; height: .72em; margin-right: .45em; vertical-align: .02em;
+  background: var(--grad); -webkit-mask: var(--kundli-lines) center / contain no-repeat; mask: var(--kundli-lines) center / contain no-repeat; opacity: .9; }
+
+/* A large, faint chart behind the home hero, turning very slowly */
+.hero-split { position: relative; }
+.hero-split::before { content: ""; position: absolute; z-index: -1; pointer-events: none; width: 540px; height: 540px;
+  right: -48px; top: 50%; margin-top: -250px; background: var(--grad); opacity: .3;
+  -webkit-mask: var(--kundli-fine) center / contain no-repeat; mask: var(--kundli-fine) center / contain no-repeat;
+  animation: kundli-turn 240s linear infinite; }
+@keyframes kundli-turn { to { transform: rotate(360deg); } }
+@media (max-width: 991.98px) { .hero-split::before { width: 340px; height: 340px; right: -110px; top: 30px; margin-top: 0; opacity: .22; } }
+html, body { overflow-x: clip; }   /* the hero's chart may reach past the page edge */
+
+/* Watermark in the footer */
+.foot { position: relative; overflow: hidden; }
+.foot::after { content: ""; position: absolute; z-index: -1; pointer-events: none; width: 220px; height: 220px; right: 0; bottom: -70px;
+  background: var(--grad); opacity: .25; -webkit-mask: var(--kundli-fine) center / contain no-repeat; mask: var(--kundli-fine) center / contain no-repeat; }

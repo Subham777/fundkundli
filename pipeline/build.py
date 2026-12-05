@@ -231,6 +231,21 @@ def ter_peers(funds: dict[int, Fund]) -> None:
             f.ter_peer = (statistics.median(xs), sum(x > f.ter for x in xs) / n, sum(x < f.ter for x in xs) / n)
 
 
+def wrap_words(text: str, width: int, lines: int = 2) -> list[str]:
+    """Split text into at most `lines` lines of about `width` characters, for SVG labels."""
+    out: list[str] = []
+    for word in text.split():
+        if out and len(out[-1]) + 1 + len(word) <= width:
+            out[-1] += " " + word
+        else:
+            out.append(word)
+    if len(out) > lines:
+        out = out[:lines - 1] + [" ".join(out[lines - 1:])]
+        if len(out[-1]) > width + 2:
+            out[-1] = out[-1][:width].rstrip() + "…"
+    return out
+
+
 HERO_YEARS = 10
 
 
@@ -524,6 +539,114 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
             s += f" The fund manages about {crore(f.aum)} across all its plans (average for {esc(self.short_quarter())})."
         return f"<section class='card'><div class='card-head'><h2>Costs and size</h2></div><p class='muted mb-0'>{s}</p></section>"
 
+    # ---------------------------------------------------------------- fund kundli
+    # A North Indian birth chart: a square, its two diagonals and the diamond joining the side midpoints make 12
+    # houses, numbered anticlockwise from the top centre. Each house holds a real number that fits its meaning.
+    KUNDLI_SPOTS = ((180, 92), (90, 30), (38, 90), (90, 180), (38, 270), (90, 332),
+                    (180, 270), (270, 332), (322, 270), (270, 180), (322, 90), (270, 30))
+    KUNDLI_SIDES = (3, 5, 9, 11)   # narrow side houses: the meaning goes above, its detail below the value
+
+    def kundli_houses(self, f: Fund, pair: Fund | None) -> list[tuple[str, list[str], str]]:
+        """(house meaning, value lines, tone class) for the 12 houses, house 1 first."""
+        def ret(y):
+            r = f.returns.get(y)
+            return [pct(r)] if r is not None else ["–"], tone(r) if r is not None else ""
+
+        rank_y = next((y for y in (3, 5, 1) if f.ranks.get(y)), None)
+        rank = [f"#{f.ranks[rank_y][0]} of {f.ranks[rank_y][1]}", f"{rank_y}Y"] if rank_y else ["–"]
+        if f.start and f.start > dt.date(2013, 1, 15):
+            age = [f"{(self.as_of - f.start).days / 365.25:.1f} yrs"]
+        else:
+            age = [f"{self.as_of.year - 2013}+ yrs"]
+        twin = (f"{pair.s.plan} plan" if pair and pair.s.plan else "None")
+        cat = re.sub(r"\s+Fund$", "", f.s.category or "–")
+        r1, t1 = ret(1)
+        r5, t5 = ret(5)
+        r10, t10 = ret(10)
+        today = ([pct(f.change1d, signed=True, digits=2)], tone(f.change1d)) if f.change1d is not None else (["–"], "")
+        sip_val = [inr(f.sip5)] if f.sip5 is not None else ["–"]
+        return [
+            ("Lagna · self", wrap_words(cat, 15), "k-strong"),
+            ("Wealth · size", [crore(f.aum)] if f.aum is not None else ["–"], ""),
+            ("Courage · 1Y", r1, t1),
+            ("Home · AMC", wrap_words(re.sub(r"\s+Mutual Fund$", "", f.s.amc or "–"), 13), ""),
+            ("Progeny · SIP", sip_val, ""),
+            ("Rivals · rank", rank, ""),
+            ("Partner · twin", [twin], ""),
+            ("Longevity", age, ""),
+            ("Fortune · 10Y", r10, t10),
+            ("Career · 5Y", r5, t5),
+            ("Gains · today", today[0], today[1]),
+            ("Losses · TER", [pct(f.ter, digits=2)] if f.ter is not None else ["–"], ""),
+        ]
+
+    def kundli_svg(self, houses: list[tuple[str, list[str], str]], label: str) -> str:
+        parts = []
+        for n, ((x, y), (meaning, lines, cls)) in enumerate(zip(self.KUNDLI_SPOTS, houses), start=1):
+            big = n in (1, 4, 7, 10)
+            detail = ""
+            if n in self.KUNDLI_SIDES and " · " in meaning:
+                meaning, detail = meaning.split(" · ", 1)
+            top = y - (9 if len(lines) > 1 or detail else 3) - (4 if big else 0)
+            parts.append(f'<text class="k-num" x="{x}" y="{top - 13}">{n}</text>' if big else "")
+            parts.append(f'<text class="k-label" x="{x}" y="{top}">{esc(meaning)}</text>')
+            for i, line in enumerate(lines):
+                parts.append(f'<text class="k-val {"k-big " if big else ""}{cls}" x="{x}" y="{top + 16 + i * 15}">'
+                             f'{esc(line)}</text>')
+            if detail:
+                parts.append(f'<text class="k-label" x="{x}" y="{top + 16 + len(lines) * 15 - 1}">{esc(detail)}</text>')
+        return f"""<svg class="kundli" viewBox="-4 -4 368 368" role="img" aria-label="{esc(label)}">
+<defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#818cf8"/><stop offset="1" stop-color="#c084fc"/></linearGradient></defs>
+<rect class="k-bg" x="0" y="0" width="360" height="360" rx="6"/>
+<path class="k-diamond" d="M180 0L360 180L180 360L0 180Z"/>
+<path class="k-lines" d="M0 0H360V360H0Z M0 0L360 360 M360 0L0 360 M180 0L360 180L180 360L0 180Z"/>
+{"".join(parts)}</svg>"""
+
+    def kundli_reading(self, f: Fund) -> list[str]:
+        """Plain-English lines read off the chart, each from a real number."""
+        out = []
+        y = next((y for y in (5, 3) if f.ranks.get(y)), None)
+        if y:
+            pos, n = f.ranks[y]
+            if n >= 8 and pos <= max(1, n // 4):
+                out.append(f"<strong>Strong career.</strong> Ranks {pos} of {n} in its category on {y}-year return.")
+            elif n >= 8 and pos > n - n // 4:
+                out.append(f"<strong>Weak career.</strong> Ranks {pos} of {n} in its category on {y}-year return.")
+            else:
+                out.append(f"<strong>Steady career.</strong> Ranks {pos} of {n} in its category on {y}-year return.")
+        if f.ter is not None and f.ter_peer:
+            med, costlier, cheaper = f.ter_peer
+            if f.ter <= med:
+                out.append(f"<strong>Light on losses.</strong> Its {pct(f.ter, digits=2)} expense ratio is cheaper than "
+                           f"{costlier:.0%} of similar plans.")
+            else:
+                out.append(f"<strong>Heavy on losses.</strong> Its {pct(f.ter, digits=2)} expense ratio is costlier than "
+                           f"{cheaper:.0%} of similar plans.")
+        if f.start and f.start > dt.date(2013, 1, 15):
+            yrs = (self.as_of - f.start).days / 365.25
+            if yrs < 3:
+                out.append(f"<strong>Young chart.</strong> Only {yrs:.1f} years of NAVs, so judge it with care.")
+            else:
+                out.append(f"<strong>Proven life.</strong> {yrs:.0f} years of NAV history.")
+        else:
+            out.append("<strong>Long life.</strong> NAV history from 2013, through more than one market fall.")
+        if f.s.plan == "Regular":
+            out.append("<strong>A costly partner.</strong> This regular plan pays a distributor every year; "
+                       "its direct twin holds the same investments for less.")
+        return out
+
+    def kundli_card(self, f: Fund, pair: Fund | None) -> str:
+        reading = "".join(f"<li>{line}</li>" for line in self.kundli_reading(f))
+        svg = self.kundli_svg(self.kundli_houses(f, pair), f"Fund kundli for {f.name}")
+        return f"""
+<section class="card kundli-card" id="kundli">
+  <div class="card-head"><h2>Fund <span class="grad">kundli</span></h2><span class="muted small">Its numbers, laid out like a birth chart</span></div>
+  <div class="kundli-wrap">{svg}
+  <div class="kundli-reading"><div class="eyebrow mb-2">The reading</div><ul>{reading}</ul>
+  <p class="note mb-0">The chart is for fun; the numbers are real, from AMFI data to {self.as_of:%d %b %Y}. Past returns
+  don't predict future ones, and no planet moves a NAV.</p></div></div>
+</section>"""
+
     def fund_page(self, f: Fund, funds: dict[int, Fund], vs: list[Versus] | None = None) -> str:
         s = f.s
         pair = funds.get(f.pair) if f.pair else None
@@ -585,6 +708,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <span class="muted small">NAV · {s.nav_date:%d %b %Y}</span></div>
   {self.kpi_tiles(f)}
 </header>
+{self.kundli_card(f, pair)}
 {sip_html}
 {self.cost_paragraph(f, pair)}
 <section class="card">
