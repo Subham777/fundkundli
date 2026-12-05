@@ -19,7 +19,7 @@ REASONS = {
     "no_nav": "No NAV or no date",
     "future": "NAV dated more than {forward_days} days ahead (a typo in the file)",
     "stale": "No NAV in the last {active_days} days (wound up, merged or paused)",
-    "special": "Special classes: segregated, unclaimed, institutional, retail and bonus plans",
+    "special": "Special classes: segregated, unclaimed, institutional, retail, bonus and discontinued plans",
 }
 
 # Liquid and overnight funds declare weekend and holiday NAVs in advance: on a Saturday the file already carries

@@ -49,8 +49,9 @@ _CATEGORY_ALIASES = [
     (re.compile(r"^index funds$", re.IGNORECASE), "Index Fund"),
 ]
 
-# Share classes that are not open to new investors; hidden from the site.
-SPECIAL_CLASS = re.compile(r"unclaimed|provident fund|segregated|institutional|\bretail\b|bonus", re.IGNORECASE)
+# Share classes that are not open to new investors; hidden from the site. "Discontinued" marks legacy
+# options (UTI keeps several) that would otherwise appear as a second fund with the same name.
+SPECIAL_CLASS = re.compile(r"unclaimed|provident fund|segregated|institutional|\bretail\b|bonus|discontinued", re.IGNORECASE)
 
 _INCOME_WORDS = re.compile(r"idcw|dividend|bonus|payout|re-?investment|income distribution", re.IGNORECASE)
 _GROWTH_WORD = re.compile(r"growth|cumulative", re.IGNORECASE)

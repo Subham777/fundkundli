@@ -90,3 +90,12 @@ def test_bare_name_with_reinvest_isin_is_idcw():
     assert amfi.infer_option("", "Motilal Oswal Liquid Fund", reinvest_isin=True) == "income"
     assert amfi.infer_option("", "Motilal Oswal Liquid Fund") == "growth"            # single-option scheme
     assert amfi.infer_option("", "Axis Liquid Fund - Direct Growth", reinvest_isin=True) == "growth"
+
+
+def test_discontinued_plan_left_out():
+    # UTI's legacy "Discontinued Growth" options share the live plan's name: they must not appear as a second fund.
+    text = SAMPLE.replace("1005;INF000A06;", "1007;INF000A08;-;Axis ELSS Tax Saver Fund;Regular Plan;Discontinued Growth;"
+                          "80.0;03-Dec-2026\r\n1005;INF000A06;")
+    funds = select_universe(amfi.parse_latest(text))
+    assert sorted(funds) == [1001, 1002, 2001]
+    assert pair_plans(funds) == 1 and funds[1002].pair == 1001
