@@ -166,6 +166,8 @@ def email_html(issue: Issue, site_url: str, url: Callable[[str], str]) -> str:
   <a href="{home}" style="font:700 20px Arial,Helvetica,sans-serif;color:#ffffff;text-decoration:none">Fund Kundli</a>
   <div style="font:13px Arial,Helvetica,sans-serif;color:#94a3b8;margin-top:4px">Weekly · NAVs to {issue.as_of:%d %b %Y}</div>
 </td></tr>
+<tr><td style="padding:14px 28px 0"><p style="font:13px/1.5 Arial,Helvetica,sans-serif;color:#475569;margin:0;padding:10px 14px;background:#f1f5f9;border-radius:8px">
+  In the Promotions tab? Drag this email to <strong>Primary</strong> so you don't miss next week's issue.</p></td></tr>
 <tr><td style="padding:8px 28px 24px">{_inline(body)}</td></tr>
 <tr><td style="padding:18px 28px;background:#f8fafc;border-radius:0 0 12px 12px;font:12px/1.5 Arial,Helvetica,sans-serif;color:#64748b">
   Figures are calculated from official AMFI NAV data. Past returns do not predict future returns; this email is
