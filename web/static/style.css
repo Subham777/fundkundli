@@ -671,15 +671,6 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 /* Small chart mark before section headings */
 .section-head h2::before { content: ""; display: inline-block; width: .72em; height: .72em; margin-right: .45em; vertical-align: .02em;
   background: var(--grad); -webkit-mask: var(--kundli-lines) center / contain no-repeat; mask: var(--kundli-lines) center / contain no-repeat; opacity: .9; }
-
-/* A large, faint chart behind the home hero, turning very slowly */
-.hero-split { position: relative; }
-.hero-split::before { content: ""; position: absolute; z-index: -1; pointer-events: none; width: 540px; height: 540px;
-  right: -48px; top: 50%; margin-top: -250px; background: var(--grad); opacity: .3;
-  -webkit-mask: var(--kundli-fine) center / contain no-repeat; mask: var(--kundli-fine) center / contain no-repeat;
-  animation: kundli-turn 240s linear infinite; }
-@keyframes kundli-turn { to { transform: rotate(360deg); } }
-@media (max-width: 991.98px) { .hero-split::before { width: 340px; height: 340px; right: -110px; top: 30px; margin-top: 0; opacity: .22; } }
 html, body { overflow-x: clip; }   /* the hero's chart may reach past the page edge */
 
 /* Watermark in the footer */
