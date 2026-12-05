@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write   # to save the NAV history as a release asset
+  issues: write     # to open an issue when the nightly data checks fail
   pages: write
   id-token: write
 
@@ -36,6 +37,7 @@ jobs:
         run: |
           mkdir -p data
           gh release download nav-history --pattern nav.parquet --dir data || echo "No saved history yet: full backfill"
+          gh release download nav-history --pattern quality-history.jsonl --dir data || echo "No data quality history yet"
 
       - name: Download NAVs
         run: |
@@ -71,11 +73,15 @@ jobs:
           fi
           python -m pipeline.build --base "$BASE" --site-url "$SITE_URL" ${ADSENSE:+--adsense "$ADSENSE"} ${AGENT_URL:+--agent-url "$AGENT_URL"} ${NEWSLETTER_FORM:+--newsletter-form "$NEWSLETTER_FORM"}
 
+      # A failing check doesn't stop the deploy: it opens (or updates) a GitHub issue, closed again once checks pass.
+      - name: Alert on failing data checks
+        run: python -m pipeline.alert || echo "::warning::Could not update the data quality issue"
+
       - name: Save NAV history
         run: |
           gh release view nav-history >/dev/null 2>&1 || \
             gh release create nav-history --title "NAV history" --notes "Cleaned NAV history used by the daily build. Updated automatically." --latest=false
-          gh release upload nav-history data/nav.parquet --clobber
+          gh release upload nav-history data/nav.parquet data/quality-history.jsonl --clobber
 
       - uses: actions/upload-pages-artifact@v3
         with:

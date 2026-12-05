@@ -36,7 +36,8 @@ from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.gains import RULES as TAX_RULES
 from pipeline.gains import financial_year, fy_label, tax_class
 from pipeline.newsletter import build_issue as build_newsletter
-from pipeline.quality import FORWARD_DAYS, GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason, history_profile, run_checks
+from pipeline.quality import (FORWARD_DAYS, GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason,
+                               history_profile, history_record, run_checks, update_history)
 from pipeline.newsletter import email_html, web_html
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_file_reader
@@ -118,7 +119,9 @@ def pair_plans(funds: dict[int, Fund]) -> int:
 
 # ---------------------------------------------------------------- history
 
-def load_history(funds: dict[int, Fund], parquet: Path) -> int:
+def load_history(funds: dict[int, Fund], parquet: Path) -> dict:
+    """Merge the saved history with tonight's downloads. Returns the row count, the rows the saved history had, and
+    how many saved NAVs AMFI has since changed (late corrections: the newer value wins)."""
     con = duckdb.connect()
     con.execute("CREATE TABLE universe (code INTEGER)")
     con.executemany("INSERT INTO universe VALUES (?)", [(c,) for c in funds])
@@ -139,6 +142,17 @@ def load_history(funds: dict[int, Fund], parquet: Path) -> int:
     if parquet.exists():
         previous = f"SELECT code, nav, d FROM '{parquet}'"
     parquet.parent.mkdir(parents=True, exist_ok=True)
+    previous_rows = corrected = 0
+    if parquet.exists():
+        previous_rows, corrected = con.execute(f"""
+            WITH newer AS (
+                SELECT code, d, arg_max(nav, src) AS nav FROM (
+                    SELECT code, nav, d, 1 AS src FROM ({history}) h
+                    UNION ALL SELECT code, nav, d, 2 AS src FROM latest)
+                WHERE nav > 0 AND d IS NOT NULL GROUP BY code, d)
+            SELECT (SELECT count(*) FROM '{parquet}'),
+                   (SELECT count(*) FROM '{parquet}' p JOIN newer n USING (code, d) WHERE abs(p.nav - n.nav) > 1e-6)
+        """).fetchone()
     tmp = parquet.with_suffix(".tmp.parquet")
     con.execute(f"""
         COPY (
@@ -157,7 +171,8 @@ def load_history(funds: dict[int, Fund], parquet: Path) -> int:
             ORDER BY code, d
         ) TO '{tmp}' (FORMAT parquet, COMPRESSION zstd)""")
     tmp.replace(parquet)
-    return con.execute(f"SELECT count(*) FROM '{parquet}'").fetchone()[0]
+    rows = con.execute(f"SELECT count(*) FROM '{parquet}'").fetchone()[0]
+    return {"rows": rows, "previous_rows": previous_rows, "corrected": corrected}
 
 
 def iter_series(parquet: Path):
@@ -523,7 +538,87 @@ advice: for that, talk to a SEBI-registered adviser.</p>"""
         return self.page("contact/", f"Contact {SITE_NAME}", f"How to reach {SITE_NAME}: email {CONTACT_EMAIL}.",
                          body, "contact")
 
-    def quality_page(self, q: dict, funds: dict[int, Fund]) -> str:
+    @staticmethod
+    def trend_chart(title: str, trend: list[dict], key: str, unit: str, fmt=lambda v: f"{v:,}", line: bool = False) -> str:
+        """One measure across builds, newest on the right, hover for the value. Counts per build are bars from zero;
+        a level (line=True) is a line on a tight scale, so a 5% drop shows."""
+        pts = [(r["built"], r[key]) for r in trend if r.get(key) is not None]
+        if not pts:
+            return ""
+        w, h, top = 300, 80, max(v for _, v in pts) or 1
+        slot = min(w / len(pts), 22)
+        bw = max(slot - 2, slot * 0.6)
+        x0 = w - slot * len(pts)
+        bars = []
+        if line:
+            lo, hi = min(v for _, v in pts), max(v for _, v in pts)
+            pad = max((hi - lo) * 0.15, hi * 0.002, 1)
+            lo, hi = lo - pad, hi + pad
+
+            def xy(i, v):
+                return x0 + (i + 0.5) * slot, 4 + (h - 8) * (1 - (v - lo) / (hi - lo))
+            path = " ".join(f"{'M' if i == 0 else 'L'}{xy(i, v)[0]:.1f},{xy(i, v)[1]:.1f}" for i, (_, v) in enumerate(pts))
+            bars.append(f"<path class='qt-line' d='{path}' vector-effect='non-scaling-stroke'/>")
+            for i, (day, v) in enumerate(pts):
+                x, y = xy(i, v)
+                label = f"{dt.date.fromisoformat(day):%d %b %Y}: {fmt(v)} {unit}"
+                bars.append(f"<g><rect class='qt-hit' x='{x0 + i * slot:.1f}' y='0' width='{slot:.1f}' height='{h}'/>"
+                            f"<line class='qt-dot' x1='{x:.1f}' x2='{x:.1f}' y1='{y:.1f}' y2='{y:.1f}' vector-effect='non-scaling-stroke'/>"
+                            f"<title>{esc(label)}</title></g>")
+        for i, (day, v) in enumerate([] if line else pts):
+            bh = max(v / top * (h - 4), 1.5 if v else 0)
+            x, y = x0 + i * slot + (slot - bw) / 2, h - bh
+            label = f"{dt.date.fromisoformat(day):%d %b %Y}: {fmt(v)} {unit}"
+            bars.append(f"<g><rect class='qt-hit' x='{x0 + i * slot:.1f}' y='0' width='{slot:.1f}' height='{h}'/>"
+                        f"<path class='qt-bar' d='M{x:.1f},{h} V{y + min(2, bh / 2):.1f} q0,-{min(2, bh / 2):.1f} {min(2, bw / 2):.1f},-{min(2, bh / 2):.1f} "
+                        f"H{x + bw - min(2, bw / 2):.1f} q{min(2, bw / 2):.1f},0 {min(2, bw / 2):.1f},{min(2, bh / 2):.1f} V{h} Z'/>"
+                        f"<title>{esc(label)}</title></g>")
+        first, last = dt.date.fromisoformat(pts[0][0]), dt.date.fromisoformat(pts[-1][0])
+        base = "" if line else f"<line class='qt-base' x1='0' x2='{w}' y1='{h + .5}' y2='{h + .5}'/>"
+        return f"""
+<figure class="qt">
+  <figcaption><span>{esc(title)}</span><strong class="mono">{fmt(pts[-1][1])}</strong></figcaption>
+  <svg viewBox="0 0 {w} {h + 1}" preserveAspectRatio="none" role="img" aria-label="{esc(title)}, last {len(pts)} builds">{base}{"".join(bars)}</svg>
+  <div class="qt-axis"><span>{first:%d %b}</span><span>{last:%d %b}</span></div>
+</figure>"""
+
+    def trend_section(self, trend: list[dict]) -> str:
+        if len(trend) < 2:
+            start = dt.date.fromisoformat(trend[0]["built"]) if trend else self.as_of
+            return f"""
+<section class="card">
+<div class="card-head"><h2>Trend</h2></div>
+<p class="muted mb-0">Every build saves these numbers to a history file, starting {start:%d %b %Y}. Charts of funds,
+new NAV rows, AMFI's late corrections and build time appear here after the next nightly build. If a check fails, the
+build opens a GitHub issue automatically and closes it when the checks pass again.</p>
+</section>"""
+        charts = "".join([
+            self.trend_chart("Funds on the site", trend, "funds", "funds", line=True),
+            self.trend_chart("New NAV rows per build", trend, "newRows", "rows"),
+            self.trend_chart("NAVs corrected by AMFI after publishing", trend, "corrected", "corrections"),
+            self.trend_chart("Build time", trend, "seconds", "seconds", fmt=lambda v: f"{v:.0f}s"),
+        ])
+        recent = trend[-14:][::-1]
+
+        def cell(v):
+            return "–" if v is None else f"{v:,}"
+        rows = "".join(
+            f"<tr><td class='mono'>{dt.date.fromisoformat(r['built']):%d %b %Y}</td>"
+            f"<td><span class='qc {'qc-ok' if not r['failed'] else 'qc-warn'}'>{r['passed']}/{r['checks']}</span>"
+            + (f" <span class='muted small'>{esc(', '.join(r['failed']))}</span>" if r["failed"] else "") + "</td>"
+            f"<td class='num'>{r['funds']:,}</td><td class='num'>{cell(r.get('newRows'))}</td>"
+            f"<td class='num'>{cell(r.get('corrected'))}</td><td class='num'>{r['seconds']:.0f}s</td></tr>" for r in recent)
+        return f"""
+<section class="card">
+<div class="card-head"><h2>Trend</h2><span class="muted small">{len(trend)} builds since {dt.date.fromisoformat(trend[0]['built']):%d %b %Y}</span></div>
+<p class="muted">Each build saves these numbers to a history file. A failing check opens a GitHub issue automatically,
+which is closed again when the checks pass. Hover a chart for each build's value.</p>
+<div class="qtrend">{charts}</div>
+<div class="table-wrap mt-3"><table class="table align-middle mb-0"><thead><tr><th>Build</th><th>Checks</th><th class='num'>Funds</th>
+<th class='num'>New rows</th><th class='num'>AMFI corrections</th><th class='num'>Time</th></tr></thead><tbody>{rows}</tbody></table></div>
+</section>"""
+
+    def quality_page(self, q: dict, funds: dict[int, Fund], trend: list[dict] | None = None) -> str:
         h, u, cl, c = q["history"], q["universe"], q["cleaning"], q["costs"]
         checks = q["checks"]
         passed = sum(x.ok for x in checks)
@@ -571,6 +666,8 @@ advice: for that, talk to a SEBI-registered adviser.</p>"""
 <tbody>{event_rows}</tbody></table></div>""" if events else "<p class='muted'>No splits or consolidations found.</p>")
 
         sp = q["spans"]
+        corrected = (q.get("loaded") or {}).get("corrected")
+        late = f": tonight AMFI had changed <strong>{corrected:,}</strong> NAVs it had already published" if corrected else ""
         cost_period = f" (average for {esc(c['aum_period'])})" if c.get("aum_period") else ""
         t = q["timing"]
         body = f"""
@@ -580,6 +677,7 @@ advice: for that, talk to a SEBI-registered adviser.</p>"""
 number here is measured on the data behind the site, NAVs to {q['as_of']:%d %b %Y}, and the page is rebuilt every night.</p>
 </div>
 <div class="row g-3 kpis mb-4">{tiles}</div>
+{self.trend_section(trend or [])}
 
 <section class="card">
 <div class="card-head"><h2>Checks</h2><span class="muted small">Built {q['built']:%d %b %Y}</span></div>
@@ -599,7 +697,7 @@ show what the regular plan costs. Groups that can't be paired with certainty are
 <div class="card-head"><h2>NAV history</h2><span class="muted small">{h['rows']:,} rows · {h['funds']:,} funds</span></div>
 <p class="muted">Daily NAVs back to January 2013, when direct plans started. Each night the last 30 days are read again
 so late corrections from AMFI replace the old values; when two sources give a NAV for the same fund and day, the newest
-wins. {sp[1]:,} funds have at least a year of history, {sp[5]:,} at least 5 years and {sp[10]:,} at least 10.</p>
+wins{late}. {sp[1]:,} funds have at least a year of history, {sp[5]:,} at least 5 years and {sp[10]:,} at least 10.</p>
 <div class="table-wrap qyears"><table class="table align-middle mb-0"><thead><tr><th>Year</th><th></th><th class='num'>NAV rows</th></tr></thead>
 <tbody>{year_rows}</tbody></table></div>
 </section>
@@ -2041,8 +2139,9 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
           f"size for {sum(f.aum is not None for f in funds.values())} ({aum_period or 'no AUM file'})")
 
     parquet = DATA_DIR / "nav.parquet"
-    rows = load_history(funds, parquet)
-    print(f"history: {rows:,} NAV rows -> {parquet} ({time.time() - t0:.0f}s)")
+    loaded = load_history(funds, parquet)
+    print(f"history: {loaded['rows']:,} NAV rows -> {parquet}, {loaded['corrected']:,} late corrections "
+          f"({time.time() - t0:.0f}s)")
     t_history = time.time() - t0
 
     if DIST.exists():
@@ -2131,7 +2230,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     lo, hi = RETURN_BOUNDS
     q = {"as_of": as_of, "built": today_ist(),
          "universe": {"amfi": len(schemes), "kept": len(funds), "dropped": dict(dropped), "pairs": pairs},
-         "history": history_profile(parquet, today_ist()), "cleaning": stats, "series": stats["funds"],
+         "history": history_profile(parquet, today_ist()), "loaded": loaded, "cleaning": stats, "series": stats["funds"],
          "recent_navs": sum(f.s.nav_date >= as_of - dt.timedelta(days=MAX_AGE_DAYS) for f in funds.values()),
          "odd_returns": [f.name for f in funds.values() if f.returns.get(1) is not None and not lo <= f.returns[1] <= hi],
          "costs": {"ter": sum(f.ter is not None for f in funds.values()), "aum": sum(f.aum is not None for f in funds.values()),
@@ -2139,7 +2238,9 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
          "spans": {y: sum(f.start is not None and f.start <= add_years(as_of, -y) for f in funds.values()) for y in (1, 5, 10)},
          "timing": {"history": t_history, "analyse": t_analyse, "total": time.time() - t0}}
     q["checks"] = run_checks(q)
-    write(DIST / "data-quality" / "index.html", r.quality_page(q, funds))
+    trend = update_history(DATA_DIR / "quality-history.jsonl", history_record(q))
+    write(DIST / "data" / "quality-history.json", json.dumps(trend, separators=(",", ":")))
+    write(DIST / "data-quality" / "index.html", r.quality_page(q, funds, trend))
     write(DIST / "data" / "quality.json", quality_json(q))
     print(f"data quality: {sum(c.ok for c in q['checks'])} of {len(q['checks'])} checks pass")
     if adsense:
@@ -2159,7 +2260,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
               + "</urlset>\n")
         write(DIST / "robots.txt", f"User-agent: *\nAllow: /\nSitemap: {r.site_url}{r.url('sitemap.xml')}\n")
     write(DIST / "data" / "build.json", json.dumps({"asOf": as_of.isoformat(), "funds": len(funds), "pairs": pairs,
-                                                     "navRows": rows, "cleaning": stats, "directRegularGap": gap,
+                                                     "navRows": loaded["rows"], "cleaning": stats, "directRegularGap": gap,
                                                      "builtAt": dt.datetime.now(dt.timezone.utc).isoformat()}))
     if gap:
         print(f"direct vs regular: median 5y gap {gap['median'] * 100:.2f}%/yr across {gap['pairs']} pairs")

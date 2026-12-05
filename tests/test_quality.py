@@ -49,3 +49,27 @@ def test_checks_pass_and_warn():
     assert not checks["Fund sizes matched"].ok
     q["built"] = AS_OF + dt.timedelta(days=9)
     assert not quality.run_checks(q)[0].ok
+
+
+def test_history_file_keeps_one_record_per_day(tmp_path):
+    path = tmp_path / "quality-history.jsonl"
+    quality.update_history(path, {"built": "2026-12-05", "funds": 3735})
+    quality.update_history(path, {"built": "2026-12-04", "funds": 3947})
+    rows = quality.update_history(path, {"built": "2026-12-05", "funds": 3949})   # same-day rebuild replaces
+    assert [(r["built"], r["funds"]) for r in rows] == [("2026-12-04", 3947), ("2026-12-05", 3949)]
+    assert len(path.read_text().splitlines()) == 2
+
+
+def test_history_record_and_alert():
+    q = {"built": TODAY, "as_of": AS_OF, "universe": {"kept": 100}, "costs": {"ter": 99, "aum": 98},
+         "history": {"rows": 1000}, "cleaning": {"spikes": 1, "splits": 2}, "timing": {"total": 9.87},
+         "loaded": {"previous_rows": 990, "corrected": 3},
+         "checks": [quality.Check("A", True, "fine"), quality.Check("B", False, "3 bad rows.")]}
+    r = quality.history_record(q)
+    assert (r["newRows"], r["corrected"], r["passed"], r["failed"], r["seconds"]) == (10, 3, 1, ["B"], 9.9)
+    as_json = {"built": "2026-12-05", "as_of": "2026-12-04",
+               "checks": [{"name": c.name, "ok": c.ok, "detail": c.detail} for c in q["checks"]]}
+    text = quality.alert_text(as_json)
+    assert "1 failing data check:" in text and "- **B**: 3 bad rows." in text
+    as_json["checks"][1]["ok"] = True
+    assert quality.alert_text(as_json) is None

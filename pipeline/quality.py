@@ -6,6 +6,7 @@ nothing is typed in by hand.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -94,3 +95,47 @@ def run_checks(q: dict) -> list[Check]:
         Check("Fund sizes matched", c["aum"] / u["kept"] >= 0.9 if u["kept"] else False,
               f"{c['aum']:,} of {u['kept']:,} funds ({c['aum'] / max(u['kept'], 1):.1%}); target 90%."),
     ]
+
+
+# ---------------------------------------------------------------- history across builds
+
+HISTORY_KEEP = 400   # builds kept in the trend file, a little over a year of nightly runs
+
+
+def history_record(q: dict) -> dict:
+    """One build's numbers, compact enough to keep a year of them."""
+    h, u, cl, c, t = q["history"], q["universe"], q["cleaning"], q["costs"], q["timing"]
+    loaded = q.get("loaded") or {}
+    previous = loaded.get("previous_rows") or 0
+    return {"built": q["built"].isoformat(), "asOf": q["as_of"].isoformat(), "funds": u["kept"], "rows": h["rows"],
+            "newRows": h["rows"] - previous if previous else None, "corrected": loaded.get("corrected"),
+            "spikes": cl["spikes"], "splits": cl["splits"], "ter": c["ter"], "aum": c["aum"],
+            "passed": sum(x.ok for x in q["checks"]), "checks": len(q["checks"]),
+            "failed": [x.name for x in q["checks"] if not x.ok], "seconds": round(t["total"], 1)}
+
+
+def update_history(path: Path, record: dict) -> list[dict]:
+    """Add tonight's record to the JSON-lines file (a rebuild on the same day replaces that day's record) and
+    return the trend, oldest first."""
+    rows = []
+    if path.exists():
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = [r for r in rows if r.get("built") != record["built"]] + [record]
+    rows.sort(key=lambda r: r["built"])
+    rows = rows[-HISTORY_KEEP:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+    return rows
+
+
+def alert_text(q: dict) -> str | None:
+    """Body for the GitHub issue opened when a check fails, or None when every check passes."""
+    failed = [x for x in q["checks"] if not x["ok"]]
+    if not failed:
+        return None
+    head = (f"The nightly build on {q['built']} (NAVs to {q['as_of']}) published with "
+            f"{len(failed)} failing data check{'s' * (len(failed) != 1)}:")
+    lines = [head, ""]
+    lines += [f"- **{x['name']}**: {x['detail']}" for x in failed]
+    lines += ["", "The site was still deployed. Details: /data-quality/ and data/quality.json."]
+    return "\n".join(lines)
