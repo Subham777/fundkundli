@@ -36,7 +36,7 @@ from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.gains import RULES as TAX_RULES
 from pipeline.gains import financial_year, fy_label, tax_class
 from pipeline.newsletter import build_issue as build_newsletter
-from pipeline.quality import GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason, history_profile, run_checks
+from pipeline.quality import FORWARD_DAYS, GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason, history_profile, run_checks
 from pipeline.newsletter import email_html, web_html
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_file_reader
@@ -84,7 +84,8 @@ def today_ist() -> dt.date:
 
 def select_universe(schemes: list[amfi.Scheme], dropped: Counter | None = None) -> dict[int, Fund]:
     """Active open-ended growth plans. dropped, if given, counts the schemes left out by quality.REASONS key."""
-    # AMFI's file occasionally carries a NAV dated in the future (a typo); those rows are ignored.
+    # as_of is the latest date that has arrived. Liquid funds' advance weekend NAVs may be dated after it (see
+    # quality.FORWARD_DAYS); dates further ahead are typos and are ignored.
     today = today_ist()
     dated = [s.nav_date for s in schemes if s.nav_date and s.nav_date <= today]
     as_of = max(dated)
@@ -148,7 +149,7 @@ def load_history(funds: dict[int, Fund], parquet: Path) -> int:
                     SELECT code, nav, d, 1 AS src FROM ({history}) h
                 )
                 WHERE code IN (SELECT code FROM universe) AND nav > 0 AND d IS NOT NULL
-                  AND d <= DATE '{today_ist().isoformat()}'
+                  AND d <= DATE '{(today_ist() + dt.timedelta(days=FORWARD_DAYS)).isoformat()}'
                 UNION ALL
                 SELECT code, nav, d, 2 AS src FROM latest
             )
@@ -547,7 +548,7 @@ advice: for that, talk to a SEBI-registered adviser.</p>"""
         for key, label in REASONS.items():
             k = u["dropped"].get(key, 0)
             if k:
-                funnel.append(f"<tr><td class='qf-out'>− {esc(label.format(active_days=ACTIVE_DAYS))}</td>"
+                funnel.append(f"<tr><td class='qf-out'>− {esc(label.format(active_days=ACTIVE_DAYS, forward_days=FORWARD_DAYS))}</td>"
                               f"<td class='num'>−{k:,}</td></tr>")
         funnel.append(f"<tr class='qf-total'><td>Funds on this site</td><td class='num'>{n:,}</td></tr>")
 
@@ -2027,7 +2028,9 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     schemes = amfi.parse_latest((RAW_DIR / "NAVAll.txt").read_text(encoding="utf-8"))
     dropped: Counter = Counter()
     funds = select_universe(schemes, dropped)
-    as_of = max(f.s.nav_date for f in funds.values())
+    # The latest day that has arrived; liquid funds' advance weekend NAVs don't move it forward.
+    as_of = max((f.s.nav_date for f in funds.values() if f.s.nav_date <= today_ist()),
+                default=max(f.s.nav_date for f in funds.values()))
     pairs = pair_plans(funds)
     print(f"universe: {len(funds)} funds, {pairs} direct/regular pairs, NAVs as of {as_of}")
     ter, aum_period, sizes = load_costs(RAW_DIR / "costs")

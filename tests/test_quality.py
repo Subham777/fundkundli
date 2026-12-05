@@ -24,6 +24,8 @@ def test_exclusion_reasons():
     assert reason(scheme(option="income")) == "not_growth"
     assert reason(scheme(nav=None)) == "no_nav"
     assert reason(scheme(nav_date=D(2027, 1, 1))) == "future"
+    # Saturday's file carries liquid funds' Sunday NAV: that is real, not a typo.
+    assert reason(scheme(nav_date=D(2026, 12, 6))) is None
     assert reason(scheme(nav_date=D(2026, 11, 1))) == "stale"
     assert reason(scheme(), special=True) == "special"
     assert set(quality.REASONS) == {"not_open_ended", "not_growth", "no_nav", "future", "stale", "special"}

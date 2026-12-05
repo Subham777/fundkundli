@@ -16,11 +16,14 @@ REASONS = {
     "not_open_ended": "Closed-ended and interval schemes",
     "not_growth": "IDCW (dividend) options: their NAV leaves out the payouts",
     "no_nav": "No NAV or no date",
-    "future": "NAV dated in the future (a typo in the file)",
+    "future": "NAV dated more than {forward_days} days ahead (a typo in the file)",
     "stale": "No NAV in the last {active_days} days (wound up, merged or paused)",
     "special": "Special classes: segregated, unclaimed, institutional, retail and bonus plans",
 }
 
+# Liquid and overnight funds declare weekend and holiday NAVs in advance: on a Saturday the file already carries
+# Sunday's NAV. Dates up to this many days ahead are real; further out they are typos.
+FORWARD_DAYS = 4
 GAP_DAYS = 10            # a gap longer than this between two NAVs is worth flagging (holidays are shorter)
 MAX_AGE_DAYS = 4         # the latest NAV may be this many days older than the build (weekend plus a holiday)
 RETURN_BOUNDS = (-0.8, 2.0)   # a one-year return outside this range is almost certainly bad data
@@ -34,7 +37,7 @@ def exclusion_reason(s, as_of: dt.date, today: dt.date, active_days: int, specia
         return "not_growth"
     if not s.nav or not s.nav_date:
         return "no_nav"
-    if s.nav_date > today or s.nav_date > as_of:
+    if s.nav_date > today + dt.timedelta(days=FORWARD_DAYS):
         return "future"
     if s.nav_date < as_of - dt.timedelta(days=active_days):
         return "stale"
@@ -45,11 +48,12 @@ def exclusion_reason(s, as_of: dt.date, today: dt.date, active_days: int, specia
 
 def history_profile(parquet: Path, today: dt.date) -> dict:
     """Counts straight from the stored NAV history: size, span, and rows that should never be there."""
+    latest_ok = today + dt.timedelta(days=FORWARD_DAYS)
     con = duckdb.connect()
     src = f"'{parquet}'"
     rows, funds, first, last, keys, bad, future = con.execute(f"""
         SELECT count(*), count(DISTINCT code), min(d), max(d), count(DISTINCT (code, d)),
-               count(*) FILTER (WHERE nav IS NULL OR nav <= 0), count(*) FILTER (WHERE d > DATE '{today.isoformat()}')
+               count(*) FILTER (WHERE nav IS NULL OR nav <= 0), count(*) FILTER (WHERE d > DATE '{latest_ok.isoformat()}')
         FROM {src}""").fetchone()
     by_year = con.execute(f"SELECT year(d), count(*) FROM {src} GROUP BY 1 ORDER BY 1").fetchall()
     return {"rows": rows, "funds": funds, "first": first, "last": last, "duplicates": rows - keys,
@@ -81,7 +85,7 @@ def run_checks(q: dict) -> list[Check]:
         Check("One NAV per fund per day", h["duplicates"] == 0,
               f"{h['duplicates']:,} duplicate (fund, day) rows in {h['rows']:,}."),
         Check("No zero or negative NAVs", h["bad_nav"] == 0, f"{h['bad_nav']:,} rows with a NAV of zero or below."),
-        Check("No dates in the future", h["future"] == 0, f"{h['future']:,} rows dated after the build."),
+        Check("No dates in the future", h["future"] == 0, f"{h['future']:,} rows dated more than {FORWARD_DAYS} days after the build."),
         Check("One-year returns look possible", not odd,
               f"{len(odd)} fund{'s' * (len(odd) != 1)} outside {lo:.0%} to +{hi:.0%}"
               + (": " + ", ".join(odd[:5]) if odd else ".")),
