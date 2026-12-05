@@ -12,7 +12,7 @@ SPIKE = 1.4                   # one-day jump of 40%+ that reverses the next day 
 # ETFs split units often and by any factor; other funds only change face value by round factors (e.g. ₹1000 -> ₹10).
 # A real crash can look like a 2-for-1 split, so small factors are trusted for ETFs only.
 ETF_SPLIT_FACTORS = (2, 3, 4, 5, 10, 20, 25, 50, 100)
-ETF_SPLIT_TOLERANCE = 0.03    # a jump within 3% of 1/k is treated as a k-for-1 unit split
+ETF_SPLIT_TOLERANCE = 0.06    # within 6% of 1/k is a k-for-1 split: an ETF can move 3-4% on the split day itself
 FUND_SPLIT_FACTORS = (10, 100, 1000)
 FUND_SPLIT_TOLERANCE = 0.005
 MAX_GAP_DAYS = 7              # a return needs a NAV within a week of its start date

@@ -779,3 +779,16 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
 .foot-copy { white-space: nowrap; }
 @media (max-width: 991.98px) { .foot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .foot-brand { grid-column: 1 / -1; } }
 @media (max-width: 575.98px) { .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .foot-bottom { flex-direction: column; align-items: flex-start; } }
+
+/* Data quality report */
+.qc { display: inline-block; min-width: 52px; text-align: center; padding: 3px 10px; border-radius: 999px; font-size: .74rem; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase; }
+.qc-ok { color: var(--up); background: rgb(52 211 153 / .12); border: 1px solid rgb(52 211 153 / .3); }
+.qc-warn { color: #fbbf24; background: rgb(251 191 36 / .12); border: 1px solid rgb(251 191 36 / .3); }
+.qc-table td:first-child { width: 1%; white-space: nowrap; vertical-align: top; padding-top: 14px; }
+.qf td { padding: 10px 14px; }
+.qf-out { color: var(--muted); padding-left: 28px !important; }
+.qf-total td { font-weight: 700; color: var(--text); border-top: 1px solid var(--line-2); }
+.qyears { max-height: none; }
+.qbar-cell { width: 60%; }
+.qbar { display: block; height: 8px; border-radius: 4px; background: var(--grad); opacity: .8; min-width: 2px; }

@@ -1,0 +1,92 @@
+"""Data quality: what each step of the nightly build kept, dropped and fixed, and the checks it ran.
+
+The numbers feed the /data-quality/ page and data/quality.json. Everything here is measured on tonight's data;
+nothing is typed in by hand.
+"""
+from __future__ import annotations
+
+import datetime as dt
+from dataclasses import dataclass
+from pathlib import Path
+
+import duckdb
+
+# Why a scheme in AMFI's daily file is left out, in the order the build tests them.
+REASONS = {
+    "not_open_ended": "Closed-ended and interval schemes",
+    "not_growth": "IDCW (dividend) options: their NAV leaves out the payouts",
+    "no_nav": "No NAV or no date",
+    "future": "NAV dated in the future (a typo in the file)",
+    "stale": "No NAV in the last {active_days} days (wound up, merged or paused)",
+    "special": "Special classes: segregated, unclaimed, institutional, retail and bonus plans",
+}
+
+GAP_DAYS = 10            # a gap longer than this between two NAVs is worth flagging (holidays are shorter)
+MAX_AGE_DAYS = 4         # the latest NAV may be this many days older than the build (weekend plus a holiday)
+RETURN_BOUNDS = (-0.8, 2.0)   # a one-year return outside this range is almost certainly bad data
+
+
+def exclusion_reason(s, as_of: dt.date, today: dt.date, active_days: int, special: bool) -> str | None:
+    """The REASONS key that keeps scheme s out of the universe, or None if it is in."""
+    if s.structure != "Open Ended":
+        return "not_open_ended"
+    if s.option != "growth":
+        return "not_growth"
+    if not s.nav or not s.nav_date:
+        return "no_nav"
+    if s.nav_date > today or s.nav_date > as_of:
+        return "future"
+    if s.nav_date < as_of - dt.timedelta(days=active_days):
+        return "stale"
+    if special:
+        return "special"
+    return None
+
+
+def history_profile(parquet: Path, today: dt.date) -> dict:
+    """Counts straight from the stored NAV history: size, span, and rows that should never be there."""
+    con = duckdb.connect()
+    src = f"'{parquet}'"
+    rows, funds, first, last, keys, bad, future = con.execute(f"""
+        SELECT count(*), count(DISTINCT code), min(d), max(d), count(DISTINCT (code, d)),
+               count(*) FILTER (WHERE nav IS NULL OR nav <= 0), count(*) FILTER (WHERE d > DATE '{today.isoformat()}')
+        FROM {src}""").fetchone()
+    by_year = con.execute(f"SELECT year(d), count(*) FROM {src} GROUP BY 1 ORDER BY 1").fetchall()
+    return {"rows": rows, "funds": funds, "first": first, "last": last, "duplicates": rows - keys,
+            "bad_nav": bad, "future": future, "by_year": by_year}
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    detail: str
+
+
+def run_checks(q: dict) -> list[Check]:
+    """Pass/warn checks over the collected numbers. A warning does not stop the build: the page shows it."""
+    h, u, c = q["history"], q["universe"], q["costs"]
+    age = (q["built"] - q["as_of"]).days
+    recent = q["recent_navs"] / u["kept"] if u["kept"] else 0
+    lo, hi = RETURN_BOUNDS
+    odd = q["odd_returns"]
+    return [
+        Check("Data is fresh", age <= MAX_AGE_DAYS,
+              f"Latest NAV is {age} day{'s' * (age != 1)} older than the build (limit {MAX_AGE_DAYS})."),
+        Check("Almost every fund reported recently", recent >= 0.95,
+              f"{q['recent_navs']:,} of {u['kept']:,} funds ({recent:.1%}) have a NAV within {MAX_AGE_DAYS} days of the "
+              f"latest, {q['as_of']:%d %b %Y}. Liquid funds publish at weekends too, so the latest date can be a Saturday."),
+        Check("Every fund has a history", q["series"] == u["kept"],
+              f"{q['series']:,} NAV series written for {u['kept']:,} funds."),
+        Check("One NAV per fund per day", h["duplicates"] == 0,
+              f"{h['duplicates']:,} duplicate (fund, day) rows in {h['rows']:,}."),
+        Check("No zero or negative NAVs", h["bad_nav"] == 0, f"{h['bad_nav']:,} rows with a NAV of zero or below."),
+        Check("No dates in the future", h["future"] == 0, f"{h['future']:,} rows dated after the build."),
+        Check("One-year returns look possible", not odd,
+              f"{len(odd)} fund{'s' * (len(odd) != 1)} outside {lo:.0%} to +{hi:.0%}"
+              + (": " + ", ".join(odd[:5]) if odd else ".")),
+        Check("Expense ratios matched", c["ter"] / u["kept"] >= 0.9 if u["kept"] else False,
+              f"{c['ter']:,} of {u['kept']:,} funds ({c['ter'] / max(u['kept'], 1):.1%}); target 90%."),
+        Check("Fund sizes matched", c["aum"] / u["kept"] >= 0.9 if u["kept"] else False,
+              f"{c['aum']:,} of {u['kept']:,} funds ({c['aum'] / max(u['kept'], 1):.1%}); target 90%."),
+    ]

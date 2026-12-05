@@ -21,7 +21,7 @@ import re
 import shutil
 import statistics
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.gains import RULES as TAX_RULES
 from pipeline.gains import financial_year, fy_label, tax_class
 from pipeline.newsletter import build_issue as build_newsletter
+from pipeline.quality import GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason, history_profile, run_checks
 from pipeline.newsletter import email_html, web_html
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_file_reader
@@ -81,15 +82,18 @@ def today_ist() -> dt.date:
     return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
 
 
-def select_universe(schemes: list[amfi.Scheme]) -> dict[int, Fund]:
+def select_universe(schemes: list[amfi.Scheme], dropped: Counter | None = None) -> dict[int, Fund]:
+    """Active open-ended growth plans. dropped, if given, counts the schemes left out by quality.REASONS key."""
     # AMFI's file occasionally carries a NAV dated in the future (a typo); those rows are ignored.
     today = today_ist()
     dated = [s.nav_date for s in schemes if s.nav_date and s.nav_date <= today]
     as_of = max(dated)
     funds: dict[int, Fund] = {}
     for s in schemes:
-        if (s.structure != "Open Ended" or s.option != "growth" or not s.nav or not s.nav_date
-                or not as_of - dt.timedelta(days=ACTIVE_DAYS) <= s.nav_date <= as_of or amfi.is_special_class(s)):
+        reason = exclusion_reason(s, as_of, today, ACTIVE_DAYS, amfi.is_special_class(s))
+        if reason:
+            if dropped is not None:
+                dropped[reason] += 1
             continue
         cat_slug = slugify(f"{s.asset_class} {s.category}")
         funds[s.code] = Fund(s=s, slug=f"{slugify(amfi.display_name(s))}-{s.code}", cat_slug=cat_slug)
@@ -184,7 +188,7 @@ def encode_series(dates: list[dt.date], navs: list[float]) -> dict:
 
 def analyse(funds: dict[int, Fund], parquet: Path, nav_dir: Path, as_of: dt.date) -> dict:
     nav_dir.mkdir(parents=True, exist_ok=True)
-    stats = {"spikes": 0, "splits": 0, "funds": 0}
+    stats = {"spikes": 0, "splits": 0, "funds": 0, "spike_funds": 0, "gap_funds": 0}
     sip_start = add_years(as_of, -SIP_YEARS)
     for code, dates, navs in iter_series(parquet):
         f = funds[code]
@@ -192,6 +196,8 @@ def analyse(funds: dict[int, Fund], parquet: Path, nav_dir: Path, as_of: dt.date
         stats["spikes"] += rep.spikes_removed
         stats["splits"] += len(rep.splits_adjusted) + len(rep.consolidations_adjusted)
         stats["funds"] += 1
+        stats["spike_funds"] += rep.spikes_removed > 0
+        stats["gap_funds"] += any((b - a).days > GAP_DAYS for a, b in zip(dates, dates[1:]))
         f.cleaned = {"spikes": rep.spikes_removed, "splits": [(d.isoformat(), k) for d, k in rep.splits_adjusted],
                      "consolidations": [(d.isoformat(), k) for d, k in rep.consolidations_adjusted]}
         f.start = dates[0]
@@ -490,6 +496,8 @@ those payments.</li>
 <li>Obvious data-entry errors (one-day spikes that reverse the next day) are removed, and NAVs before a unit
 split are adjusted so returns reflect the investment, not the number of units.</li>
 </ul>
+<p>Every night's checks, and everything the build left out or corrected, are on the
+<a href="{self.url('data-quality/')}">data quality report</a>.</p>
 <h2>Not investment advice</h2>
 <p>{SITE_NAME} is an independent project, not affiliated with AMFI, SEBI or any fund house, and not a SEBI-registered
 adviser. Past returns do not predict future returns. Talk to a registered adviser before you invest.</p>
@@ -513,6 +521,117 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 advice: for that, talk to a SEBI-registered adviser.</p>"""
         return self.page("contact/", f"Contact {SITE_NAME}", f"How to reach {SITE_NAME}: email {CONTACT_EMAIL}.",
                          body, "contact")
+
+    def quality_page(self, q: dict, funds: dict[int, Fund]) -> str:
+        h, u, cl, c = q["history"], q["universe"], q["cleaning"], q["costs"]
+        checks = q["checks"]
+        passed = sum(x.ok for x in checks)
+        n = u["kept"]
+
+        def tile(label: str, value: str, sub: str) -> str:
+            return (f"<div class='col-6 col-lg-3'><div class='kpi h-100'><div class='kpi-label'>{label}</div>"
+                    f"<div class='kpi-value'>{value}</div><div class='kpi-sub'>{sub}</div></div></div>")
+
+        tiles = "".join([
+            tile("Checks passed", f"{passed} of {len(checks)}", "Run on every nightly build"),
+            tile("NAV rows", f"{h['rows'] / 1e6:.2f}M", f"{h['first']:%b %Y} to {h['last']:%d %b %Y}"),
+            tile("Funds", f"{n:,}", f"from {u['amfi']:,} schemes in AMFI's file"),
+            tile("Fixes applied", f"{cl['spikes'] + cl['splits']:,}", f"{cl['spikes']:,} spikes, {cl['splits']:,} splits and consolidations"),
+        ])
+
+        check_rows = "".join(
+            f"<tr><td><span class='qc {'qc-ok' if x.ok else 'qc-warn'}'>{'Pass' if x.ok else 'Warn'}</span></td>"
+            f"<td><strong>{esc(x.name)}</strong><div class='muted small'>{esc(x.detail)}</div></td></tr>" for x in checks)
+
+        funnel = [f"<tr><td>Schemes in AMFI's daily NAV file</td><td class='num'>{u['amfi']:,}</td></tr>"]
+        for key, label in REASONS.items():
+            k = u["dropped"].get(key, 0)
+            if k:
+                funnel.append(f"<tr><td class='qf-out'>− {esc(label.format(active_days=ACTIVE_DAYS))}</td>"
+                              f"<td class='num'>−{k:,}</td></tr>")
+        funnel.append(f"<tr class='qf-total'><td>Funds on this site</td><td class='num'>{n:,}</td></tr>")
+
+        top = max(k for _, k in h["by_year"]) if h["by_year"] else 1
+        year_rows = "".join(
+            f"<tr><td>{y}</td><td class='qbar-cell'><span class='qbar' style='width:{k / top * 100:.1f}%'></span></td>"
+            f"<td class='num'>{k:,}</td></tr>" for y, k in h["by_year"])
+
+        events = []
+        for f in funds.values():
+            for kind, key in (("Split", "splits"), ("Consolidation", "consolidations")):
+                for d, k in f.cleaned.get(key, []):
+                    events.append((d, f, kind, k))
+        events.sort(key=lambda e: (e[0], e[1].name), reverse=True)
+        event_rows = "".join(
+            f"<tr><td class='mono'>{dt.date.fromisoformat(d):%d %b %Y}</td><td><a href='{self.url(f'fund/{f.slug}/')}'>{esc(f.name)}</a> <span class='muted small mono'>#{f.s.code}</span></td>"
+            f"<td>{kind}</td><td class='num'>{k:,}-to-1</td></tr>" for d, f, kind, k in events)
+        events_html = (f"""
+<div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Date</th><th>Fund</th><th>Event</th><th class='num'>Ratio</th></tr></thead>
+<tbody>{event_rows}</tbody></table></div>""" if events else "<p class='muted'>No splits or consolidations found.</p>")
+
+        sp = q["spans"]
+        cost_period = f" (average for {esc(c['aum_period'])})" if c.get("aum_period") else ""
+        t = q["timing"]
+        body = f"""
+<div class="page-head">
+<h1>Data quality report</h1>
+<p class="lead">What tonight's build loaded, left out and corrected, and the checks it ran before publishing. Every
+number here is measured on the data behind the site, NAVs to {q['as_of']:%d %b %Y}, and the page is rebuilt every night.</p>
+</div>
+<div class="row g-3 kpis mb-4">{tiles}</div>
+
+<section class="card">
+<div class="card-head"><h2>Checks</h2><span class="muted small">Built {q['built']:%d %b %Y}</span></div>
+<div class="table-wrap"><table class="table align-middle mb-0 qc-table"><tbody>{check_rows}</tbody></table></div>
+</section>
+
+<section class="card">
+<div class="card-head"><h2>From AMFI's file to the site</h2></div>
+<p class="muted">AMFI's file lists every plan and option of every scheme. Only plans an investor can still buy and
+whose NAV shows the full return are kept: open-ended growth plans with a NAV in the last {ACTIVE_DAYS} days.</p>
+<div class="table-wrap"><table class="table align-middle mb-0 qf"><tbody>{"".join(funnel)}</tbody></table></div>
+<p class="muted small mt-3 mb-0">{u['pairs']:,} schemes have both a direct and a regular plan, paired so each fund page can
+show what the regular plan costs. Groups that can't be paired with certainty are left unpaired, never guessed.</p>
+</section>
+
+<section class="card">
+<div class="card-head"><h2>NAV history</h2><span class="muted small">{h['rows']:,} rows · {h['funds']:,} funds</span></div>
+<p class="muted">Daily NAVs back to January 2013, when direct plans started. Each night the last 30 days are read again
+so late corrections from AMFI replace the old values; when two sources give a NAV for the same fund and day, the newest
+wins. {sp[1]:,} funds have at least a year of history, {sp[5]:,} at least 5 years and {sp[10]:,} at least 10.</p>
+<div class="table-wrap qyears"><table class="table align-middle mb-0"><thead><tr><th>Year</th><th></th><th class='num'>NAV rows</th></tr></thead>
+<tbody>{year_rows}</tbody></table></div>
+</section>
+
+<section class="card">
+<div class="card-head"><h2>Corrections</h2></div>
+<ul>
+<li><strong>{cl['spikes']:,} one-day spikes removed</strong> in {cl['spike_funds']:,} funds: a NAV that jumps or drops by
+40% or more and comes straight back the next day is a typing error, not a market move.</li>
+<li><strong>{cl['splits']:,} unit splits and consolidations adjusted</strong>: when a fund splits its units (the NAV
+falls to a tenth, a hundredth or a thousandth overnight) or consolidates them (the NAV jumps by the same factors), the
+earlier NAVs are rescaled so returns measure the investment, not the number of units. Each one is listed below.</li>
+<li><strong>{cl['gap_funds']:,} funds have a gap of more than {GAP_DAYS} days</strong> somewhere in their history. No
+values are invented for the gap; a return is only quoted when there is a NAV within {MAX_GAP_DAYS} days of its start date.</li>
+</ul>
+{events_html}
+</section>
+
+<section class="card">
+<div class="card-head"><h2>Matching costs and sizes</h2></div>
+<p class="muted mb-0">Expense ratios and fund sizes come from separate AMFI files that name schemes differently from the NAV
+file. Names are normalised (plan and option words removed) and matched, and sizes are joined across a scheme's direct
+and regular plans. Expense ratios were matched for <strong>{c['ter']:,} of {n:,}</strong> funds
+({c['ter'] / max(n, 1):.1%}), and fund sizes for <strong>{c['aum']:,}</strong> ({c['aum'] / max(n, 1):.1%}){cost_period}.
+A fund that can't be matched shows no figure rather than a guess.</p>
+</section>
+
+<p class="muted small">Tonight's build read the history in {t['history']:.0f}s, cleaned and analysed every fund in
+{t['analyse']:.0f}s, and took {t['total']:.0f}s in all up to this page. The same numbers are published as
+<a href="{self.url('data/quality.json')}">data/quality.json</a>. Spot a problem? <a href="{self.url('contact/')}">Tell us</a>.</p>"""
+        return self.page("data-quality/", f"Data quality report · {SITE_NAME}",
+                         f"How {SITE_NAME} checks and cleans AMFI's NAV data every night: checks run, schemes left out, "
+                         "splits and errors corrected.", body, "data-quality")
 
     # ------------------------------------------------------------ shared bits
 
@@ -1882,6 +2001,21 @@ def load_partners(path: Path) -> list[dict]:
     return partners
 
 
+def quality_json(q: dict) -> str:
+    """The data-quality numbers for machines: dates as ISO strings, checks as objects."""
+    def plain(v):
+        if isinstance(v, dt.date):
+            return v.isoformat()
+        if isinstance(v, dict):
+            return {str(k): plain(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [plain(x) for x in v]
+        if hasattr(v, "ok"):
+            return {"name": v.name, "ok": v.ok, "detail": v.detail}
+        return round(v, 2) if isinstance(v, float) else v
+    return json.dumps(plain(q), indent=1)
+
+
 def write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -1891,7 +2025,8 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
           newsletter_form: str | None = None) -> None:
     t0 = time.time()
     schemes = amfi.parse_latest((RAW_DIR / "NAVAll.txt").read_text(encoding="utf-8"))
-    funds = select_universe(schemes)
+    dropped: Counter = Counter()
+    funds = select_universe(schemes, dropped)
     as_of = max(f.s.nav_date for f in funds.values())
     pairs = pair_plans(funds)
     print(f"universe: {len(funds)} funds, {pairs} direct/regular pairs, NAVs as of {as_of}")
@@ -1905,12 +2040,15 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     parquet = DATA_DIR / "nav.parquet"
     rows = load_history(funds, parquet)
     print(f"history: {rows:,} NAV rows -> {parquet} ({time.time() - t0:.0f}s)")
+    t_history = time.time() - t0
 
     if DIST.exists():
         shutil.rmtree(DIST)
     shutil.copytree(WEB_DIR / "static", DIST / "static")
     shutil.copy(WEB_DIR / "favicon.ico", DIST / "favicon.ico")  # crawlers ask for /favicon.ico at the root
+    t1 = time.time()
     stats = analyse(funds, parquet, DIST / "data" / "nav", as_of)
+    t_analyse = time.time() - t1
     print(f"cleaning: {stats['spikes']} spikes removed, {stats['splits']} unit splits adjusted")
     rank_in_category(funds)
     gap = direct_regular_gap(funds)
@@ -1987,6 +2125,20 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))
     write(DIST / "contact" / "index.html", r.contact())
+    lo, hi = RETURN_BOUNDS
+    q = {"as_of": as_of, "built": today_ist(),
+         "universe": {"amfi": len(schemes), "kept": len(funds), "dropped": dict(dropped), "pairs": pairs},
+         "history": history_profile(parquet, today_ist()), "cleaning": stats, "series": stats["funds"],
+         "recent_navs": sum(f.s.nav_date >= as_of - dt.timedelta(days=MAX_AGE_DAYS) for f in funds.values()),
+         "odd_returns": [f.name for f in funds.values() if f.returns.get(1) is not None and not lo <= f.returns[1] <= hi],
+         "costs": {"ter": sum(f.ter is not None for f in funds.values()), "aum": sum(f.aum is not None for f in funds.values()),
+                   "aum_period": aum_period},
+         "spans": {y: sum(f.start is not None and f.start <= add_years(as_of, -y) for f in funds.values()) for y in (1, 5, 10)},
+         "timing": {"history": t_history, "analyse": t_analyse, "total": time.time() - t0}}
+    q["checks"] = run_checks(q)
+    write(DIST / "data-quality" / "index.html", r.quality_page(q, funds))
+    write(DIST / "data" / "quality.json", quality_json(q))
+    print(f"data quality: {sum(c.ok for c in q['checks'])} of {len(q['checks'])} checks pass")
     if adsense:
         # ads.txt must sit at the domain root, so ads need the site served at "/" on its own domain.
         write(DIST / "ads.txt", f"google.com, {adsense.removeprefix('ca-')}, DIRECT, f08c47fec0942fa0\n")
@@ -1994,7 +2146,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
         urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("capital-gains/"), r.url("newsletter/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
-                 r.url("contact/"), r.url("privacy/")]
+                 r.url("contact/"), r.url("data-quality/"), r.url("privacy/")]
                 + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
                 + [r.url(f"guides/{g.slug}/") for g in guides] + [r.url(f"compare/{v.slug}/") for v in versus])
         urls += [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]

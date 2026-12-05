@@ -47,6 +47,14 @@ def test_halving_in_non_etf_is_a_real_loss():
     assert rep_etf.splits_adjusted  # an ETF with the same jump is a 2-for-1 split
 
 
+def test_etf_split_on_a_volatile_day():
+    # Groww Silver ETF, 6 Feb 2026: a 10-for-1 split on a day silver itself fell ~4% (ratio 0.0962, not 0.1).
+    d, v = daily(D(2026, 2, 4), [245.0, 244.6, 23.52, 23.6])
+    _, v2, rep = clean_series(d, v, etf=True)
+    assert rep.splits_adjusted == [(D(2026, 2, 6), 10)]
+    assert v2[1] == pytest.approx(24.46)
+
+
 def test_no_split_across_data_gap():
     d = [D(2014, 1, 1), D(2014, 1, 2), D(2020, 1, 1), D(2020, 1, 2)]
     _, v2, rep = clean_series(d, [100.0, 101.0, 50.0, 50.5], etf=True)
