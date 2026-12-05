@@ -9,6 +9,8 @@ Search any of ~4,000 open-ended funds and see:
 - **Direct vs regular**: what the regular plan's commission has actually cost on the same SIP
 - **Compare** up to four funds on one chart and one table
 - **Category rankings** for every SEBI category, with what a ₹10,000/month SIP over 5 years became
+- **Head-to-head pages** (`compare/<a>-vs-<b>/`) for ~200 popular pairs: calendar-year and rolling 3-year
+  returns, worst fall, volatility and the same SIP in both (`pipeline/versus.py`)
 
 No sign-up. Everything runs in your browser on static files.
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -26,13 +27,14 @@ from pathlib import Path
 import duckdb
 
 from pipeline import amfi
-from pipeline.best import TOP_N, BestList, best_lists
+from pipeline.best import TOP_N, BestList, best_lists, plural_name
 from pipeline.calculators import Calculator, build_calculators, calc_widget, category_rates
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
 from pipeline.fmt import esc, inr, pct, slugify, tone
-from pipeline.newsletter import email_html, web_html
 from pipeline.newsletter import build_issue as build_newsletter
+from pipeline.newsletter import email_html, web_html
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
+from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_file_reader
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
@@ -430,7 +432,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
                          f"<div class='kpi-value {tone(r)}'>{pct(r)}</div><div class='kpi-sub'>{sub}</div></div></div>")
         return "<div class='row g-3 kpis'>" + "".join(tiles) + "</div>"
 
-    def fund_page(self, f: Fund, funds: dict[int, Fund]) -> str:
+    def fund_page(self, f: Fund, funds: dict[int, Fund], vs: list[Versus] | None = None) -> str:
         s = f.s
         pair = funds.get(f.pair) if f.pair else None
         pair_html = ""
@@ -475,6 +477,10 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         else:
             partner_html = self.partner_box("Invest in this fund", "Buy direct plans, with no distributor "
                                             "commission, on these platforms.")
+        own = any(s.code in (v.a.fund.s.code, v.b.fund.s.code) for v in vs or [])
+        vs_pills = self.versus_links(vs or [], s.code if own else f.pair)
+        vs_html = (f"<section><div class='section-head'><h2>Head to head</h2></div>{vs_pills}</section>"
+                   if vs_pills else "")
         best = self.best_by_cat.get(f.cat_slug)
         best_link = (f" <a href='{self.url(f'best/{best.slug}/')}'>See the top {esc(best.name.lower())} by "
                      f"{best.period}-year return</a>.") if best else ""
@@ -500,6 +506,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <div><h2>How does it stack up?</h2><p class="muted">Put it next to up to three other funds.</p></div>
   <a class="btn btn-grad btn-lg" href="{self.url(f'compare/?f={s.code}')}">Compare funds</a>
 </section>
+{vs_html}
 <p class="note">Returns over 1 year are yearly averages (CAGR). Ranks compare {esc(s.plan or 'single-plan').lower()} plans in the same category.{best_link}</p>
 """
         title = f"{f.name}: NAV, returns and SIP calculator"
@@ -509,7 +516,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
         return self.page(f"fund/{f.slug}/", title, desc, body, "fund",
                          {"code": s.code, "name": f.name, "pair": f.pair})
 
-    def category_page(self, slug: str, members: list[Fund]) -> str:
+    def category_page(self, slug: str, members: list[Fund], vs: list[Versus] | None = None) -> str:
         first = members[0].s
         best = self.best_by_cat.get(slug)
         best_link = (f"<a class='link-arrow' href='{self.url(f'best/{best.slug}/')}'>Top 10 {esc(best.name.lower())}, "
@@ -536,6 +543,8 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 {''.join(f"<th class='num'>{y}Y</th>" for y in PERIODS)}<th class='num'>{SIP_YEARS}Y SIP value</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
 <p class="note">Past returns do not predict future returns. Click a column to sort.</p>"""
+        if vs:
+            body += f"<section><div class='section-head'><h2>Head to head</h2></div>{self.versus_links(vs)}</section>"
         title = f"{first.category} mutual funds ranked by returns ({self.as_of:%b %Y})"
         desc = f"All {len(shown)} {first.category} funds in India ranked by 1, 3, 5 and 10-year returns, from AMFI data."
         return self.page(f"category/{slug}/", title, desc, body, "category")
@@ -971,7 +980,236 @@ groups track different markets and can't be compared on return alone. Past retur
                          "commission regular plans cost you, allocation and red flags. Runs in your browser.",
                          body, "portfolio")
 
-    def compare(self) -> str:
+    # ------------------------------------------------------------ head-to-head pages
+
+    def versus_links(self, vs: list[Versus], code: int | None = None) -> str:
+        """Pills linking to matchups (those of one fund when code is given)."""
+        pills = []
+        for v in vs:
+            if code is None:
+                text = f"{v.a.name} vs {v.b.name}"
+            elif code in (v.a.fund.s.code, v.b.fund.s.code):
+                text = "vs " + (v.b.name if v.a.fund.s.code == code else v.a.name)
+            else:
+                continue
+            pills.append(f"<a class='pill' href='{self.url(f'compare/{v.slug}/')}'>{esc(text)}</a>")
+        return f"<div class='pills'>{''.join(pills)}</div>" if pills else ""
+
+    def versus_page(self, v: Versus, same_cat: list[Versus]) -> str:
+        A, B = v.a, v.b
+        fa, fb = A.fund, B.fund
+        an, bn = esc(A.name), esc(B.name)
+        P = 5 if fa.returns.get(5) is not None and fb.returns.get(5) is not None else 3
+        month = f"{self.as_of:%B %Y}"
+
+        # Scorecard: (measure, A text, B text, A value, B value, higher is better)
+        kind = plural_name(v.category).lower()   # "flexi cap funds"
+        # Scorecard rows: (measure, A text, B text, A value, B value, higher is better, what leading on it means)
+        score = [(f"{P}-year return (a year)", pct(fa.returns[P]), pct(fb.returns[P]), fa.returns[P], fb.returns[P],
+                  True, f"{P}-year return")]
+        n_roll, a_roll = len(v.roll_dates), v.a_roll_wins
+        if n_roll >= 12:
+            score.append((f"Rolling {ROLL_YEARS}-year periods won", f"{a_roll} of {n_roll}", f"{n_roll - a_roll} of {n_roll}",
+                          a_roll, n_roll - a_roll, True, "consistency"))
+        full_years = [y for y in v.years if y < self.as_of.year]
+        a_cal = sum(A.calendar[y] > B.calendar[y] for y in full_years)
+        if len(full_years) >= 2:
+            score.append(("Calendar years ahead", f"{a_cal} of {len(full_years)}",
+                          f"{len(full_years) - a_cal} of {len(full_years)}", a_cal, len(full_years) - a_cal, True,
+                          "calendar years"))
+        if A.drawdown and B.drawdown:
+            score.append((f"Worst fall, last {RISK_YEARS} years", pct(A.drawdown.depth), pct(B.drawdown.depth),
+                          A.drawdown.depth, B.drawdown.depth, True, "a smaller worst fall"))
+        if A.vol is not None and B.vol is not None:
+            score.append((f"Volatility, last {RISK_YEARS} years", pct(A.vol), pct(B.vol), A.vol, B.vol, False,
+                          "lower volatility"))
+        if fa.sip5 is not None and fb.sip5 is not None:
+            score.append((f"{inr(SIP_MONTHLY)}/month SIP for {SIP_YEARS} years", inr(fa.sip5), inr(fb.sip5),
+                          fa.sip5, fb.sip5, True, "the SIP result"))
+
+        def ahead(x, y, higher):
+            if round(x, 4) == round(y, 4):
+                return None
+            return (x > y) == higher
+
+        def join(xs):
+            return " and ".join(xs) if len(xs) < 3 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+        rows, a_on, b_on = [], [], []
+        for label, at, bt, x, y, higher, phrase in score:
+            w = ahead(x, y, higher)
+            if w is not None:
+                (a_on if w else b_on).append(phrase)
+            rows.append(f"<tr><td>{esc(label)}</td><td class='num{' strong up' if w is True else ''}'>{at}</td>"
+                        f"<td class='num{' strong up' if w is False else ''}'>{bt}</td>"
+                        f"<td>{an if w is True else bn if w is False else 'Level'}</td></tr>")
+        if len(a_on) == len(b_on):
+            verdict = (f"Neither fund comes out clearly ahead: {an} leads on {join(a_on) or 'nothing'}, "
+                       f"{bn} on {join(b_on) or 'nothing'}.")
+        else:
+            lead, lead_on, lag, lag_on = (an, a_on, bn, b_on) if len(a_on) > len(b_on) else (bn, b_on, an, a_on)
+            verdict = (f"On the record so far, <strong>{lead}</strong> leads on {len(lead_on)} of {len(score)} measures: "
+                       f"{join(lead_on)}." + (f" {lag} leads on {join(lag_on)}." if lag_on else ""))
+
+        # Trailing returns with category ranks
+        def rank(f, y):
+            r = f.ranks.get(y)
+            return f"<div class='sub'>#{r[0]} of {r[1]}</div>" if r else ""
+        ret_rows = "".join(
+            f"<tr><td>{y} year{'s' if y > 1 else ''}</td>"
+            + "".join(f"<td class='num {tone(f.returns.get(y))}'>{pct(f.returns.get(y))}{rank(f, y)}</td>" for f in (fa, fb))
+            + "</tr>" for y in PERIODS)
+
+        # Calendar years
+        cal_html = ""
+        if v.years:
+            cal_rows = "".join(
+                f"<tr><td>{y}{f' (to {self.as_of:%d %b})' if y == self.as_of.year else ''}</td>"
+                + "".join(f"<td class='num {tone(s.calendar[y])}{' strong' if s.calendar[y] == max(A.calendar[y], B.calendar[y]) and y < self.as_of.year else ''}'>{pct(s.calendar[y])}</td>"
+                          for s in (A, B)) + "</tr>"
+                for y in reversed(v.years))
+            best_y = max(full_years, key=lambda y: max(A.calendar[y], B.calendar[y]), default=None)
+            worst_y = min(full_years, key=lambda y: min(A.calendar[y], B.calendar[y]), default=None)
+            cal_txt = ""
+            if full_years:
+                cal_txt = (f"{an} did better in {a_cal} of the {len(full_years)} full calendar years both funds were "
+                           f"running, {bn} in {len(full_years) - a_cal}.")
+                if worst_y is not None and min(A.calendar[worst_y], B.calendar[worst_y]) < 0:
+                    cal_txt += (f" In the weakest year, {worst_y}, {an} returned {pct(A.calendar[worst_y])} and {bn} "
+                                f"{pct(B.calendar[worst_y])}.")
+                if best_y is not None:
+                    cal_txt += (f" In the strongest, {best_y}, {an} returned {pct(A.calendar[best_y])} and {bn} "
+                                f"{pct(B.calendar[best_y])}.")
+            cal_html = f"""
+<h2>Year by year</h2>
+<p>{cal_txt}</p>
+<div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Year</th><th class='num'>{an}</th><th class='num'>{bn}</th></tr></thead>
+<tbody>{cal_rows}</tbody></table></div>"""
+
+        # Rolling returns
+        roll_html = ""
+        if n_roll >= 12:
+            ar, br = [A.rolling[d] for d in v.roll_dates], [B.rolling[d] for d in v.roll_dates]
+            first, last = v.roll_dates[0], v.roll_dates[-1]
+            share = a_roll / n_roll
+            lead = an if share > 0.5 else bn
+            roll_html = f"""
+<h2>Consistency: rolling {ROLL_YEARS}-year returns</h2>
+<p>A single trailing return depends heavily on the start date. Rolling returns check every start date: for each month
+end from {first:%b %Y} to {last:%b %Y}, the yearly return over the {ROLL_YEARS} years before it. {an} beat {bn} in
+<strong>{a_roll} of these {n_roll}</strong> periods ({share:.0%}){f', so {lead} was ahead more often' if abs(share - .5) >= .1 else ', roughly an even split'}.</p>
+<div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Rolling {ROLL_YEARS}-year return</th><th class='num'>{an}</th><th class='num'>{bn}</th></tr></thead><tbody>
+<tr><td>Median</td><td class='num'>{pct(statistics.median(ar))}</td><td class='num'>{pct(statistics.median(br))}</td></tr>
+<tr><td>Best</td><td class='num up'>{pct(max(ar))}</td><td class='num up'>{pct(max(br))}</td></tr>
+<tr><td>Worst</td><td class='num {tone(min(ar))}'>{pct(min(ar))}</td><td class='num {tone(min(br))}'>{pct(min(br))}</td></tr>
+<tr><td>Periods below 0%</td><td class='num'>{sum(x < 0 for x in ar)}</td><td class='num'>{sum(x < 0 for x in br)}</td></tr>
+</tbody></table></div>"""
+
+        # Risk
+        risk = []
+        for s in (A, B):
+            d = s.drawdown
+            if d and d.depth < 0:
+                rec = (f"was back at its old high by {d.recovered:%d %b %Y}" if d.recovered
+                       else "has not yet climbed back to that high")
+                risk.append(f"{esc(s.name)}'s worst fall in the last {RISK_YEARS} years was <strong>{pct(d.depth)}</strong>, "
+                            f"from {d.peak:%d %b %Y} to {d.trough:%d %b %Y}; it {rec}.")
+        if A.vol is not None and B.vol is not None:
+            calmer = an if A.vol < B.vol else bn
+            risk.append(f"Month to month, {calmer} moved less: volatility of {pct(min(A.vol, B.vol))} a year against "
+                        f"{pct(max(A.vol, B.vol))}.")
+        risk_html = ("<h2>Risk: falls and swings</h2><p>" + " ".join(risk) + "</p>") if risk else ""
+
+        sip_html = ""
+        if fa.sip5 is not None and fb.sip5 is not None:
+            diff = abs(fa.sip5 - fb.sip5)
+            more = an if fa.sip5 > fb.sip5 else bn
+            sip_html = (f"<h2>The same SIP in both</h2><p>{inr(SIP_MONTHLY)} a month for the last {SIP_YEARS} years "
+                        f"({inr(fa.sip5_invested)} invested) is worth <strong>{inr(fa.sip5)}</strong> in {an} and "
+                        f"<strong>{inr(fb.sip5)}</strong> in {bn} today: {inr(diff)} more in {more}. Try other amounts "
+                        f"and dates on each fund's page.</p>")
+
+        best = self.best_by_cat.get(v.cat_slug)
+        best_txt = (f" See the <a href='{self.url(f'best/{best.slug}/')}'>top 10 {esc(best.name.lower())}</a> for how "
+                    "they rank against the whole category.") if best else ""
+        qa = [(f"Which is better, {an} or {bn}?",
+               f"{verdict} Which suits you depends on your goal, how long you will stay invested and how much of a fall "
+               "you can sit through; past returns don't predict future returns."),
+              ("Which has given higher returns?",
+               f"Over {P} years to {self.as_of:%d %b %Y}, {an} returned {pct(fa.returns[P])} a year and {bn} "
+               f"{pct(fb.returns[P])}.")]
+        if A.drawdown and B.drawdown and A.vol is not None and B.vol is not None:
+            qa.append(("Which is riskier?",
+                       f"In the last {RISK_YEARS} years {an} fell as much as {pct(-A.drawdown.depth)} from a high and {bn} "
+                       f"{pct(-B.drawdown.depth)}; their volatility was {pct(A.vol)} and {pct(B.vol)} a year."))
+        qa.append(("Can I hold both?",
+                   f"You can, but both are {esc(kind)}, so they buy from the same pool of stocks "
+                   "and often hold many of the same companies. Two funds in one category add little "
+                   "diversification; the <a href='" + self.url('portfolio/') + "'>portfolio check-up</a> flags this."))
+        faq = "".join(f"<h3>{q}</h3><p>{a}</p>" for q, a in qa)
+        schema = json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+            {"@type": "Question", "name": html.unescape(q),
+             "acceptedAnswer": {"@type": "Answer", "text": re.sub(r"<[^>]+>", "", html.unescape(a))}} for q, a in qa]})
+
+        others = self.versus_links([o for o in same_cat if o.slug != v.slug])
+        more = (f"<section><div class='section-head'><h2>More {esc(kind.removesuffix(' funds'))} comparisons</h2></div>"
+                f"{others}</section>") if others else ""
+        body = f"""
+<nav class="crumbs"><a href="{self.url('')}">Home</a><span>/</span><a href="{self.url('compare/')}">Compare</a><span>/</span><a href="{self.url(f'category/{v.cat_slug}/')}">{esc(v.category)}</a></nav>
+<header class="page-head">
+  <div class="chips">{self.chip(v.category)}{self.chip(f"Updated {self.as_of:%d %b %Y}")}</div>
+  <h1>{an} <span class="grad">vs</span> {bn}</h1>
+  <p class="lead">Two {esc(kind)}, direct growth plans, compared on returns, consistency, risk and
+  the same SIP. Every figure is worked out from official AMFI NAVs to {self.as_of:%d %b %Y} and refreshed every night.</p>
+</header>
+<section class="card glow-card">
+  <div class="eyebrow mb-2">The short answer</div>
+  <p class="mb-3">{verdict}</p>
+  <div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Measure</th><th class='num'>{an}</th><th class='num'>{bn}</th><th>Ahead</th></tr></thead>
+  <tbody>{''.join(rows)}</tbody></table></div>
+</section>
+<section class="card"><div class="js-vs" data-codes="{fa.s.code},{fb.s.code}" data-names="{an}|{bn}"></div></section>
+<article class="prose">
+  <h2>Returns</h2>
+  <p>Yearly average returns (CAGR) to {self.as_of:%d %b %Y}, with each fund's rank among direct plans in the category.</p>
+  <div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Period</th><th class='num'><a href="{self.url(f'fund/{fa.slug}/')}">{an}</a></th><th class='num'><a href="{self.url(f'fund/{fb.slug}/')}">{bn}</a></th></tr></thead>
+  <tbody>{ret_rows}</tbody></table></div>
+  {cal_html}
+  {roll_html}
+  {risk_html}
+  {sip_html}
+  <h2>Questions</h2>
+  {faq}
+  <h2>How this comparison is made</h2>
+  <p>Both funds' direct growth NAVs come from AMFI, cleaned of data-entry errors and adjusted for unit splits.
+  Calendar-year returns run from the last NAV of one year to the last NAV of the next. Rolling returns are measured at
+  every month end. The worst fall is the largest drop from a high to a later low in the last {RISK_YEARS} years, and
+  volatility is the annualised spread of monthly returns over the same years. Nothing here is paid for.{best_txt}</p>
+  <p class="note">Past returns do not predict future returns. This comparison is information, not a recommendation to
+  buy or sell; mutual fund investments are subject to market risks.</p>
+</article>
+<section class="cta d-flex justify-content-between align-items-center flex-wrap gap-3">
+  <div><h2>Add more funds</h2><p class="muted">Put these two next to up to two others, with your own SIP amount.</p></div>
+  <a class="btn btn-grad btn-lg" href="{self.url(f'compare/?f={fa.s.code},{fb.s.code}')}">Open in Compare</a>
+</section>
+{more}
+<script type="application/ld+json">{schema}</script>"""
+        r_a, r_b = pct(fa.returns[P]), pct(fb.returns[P])
+        title = f"{A.name} vs {B.name}: Returns, Risk and SIP Compared ({month})"
+        desc = (f"{A.name} vs {B.name}: {P}-year return {r_a} vs {r_b} a year, rolling returns, worst fall and the "
+                f"same SIP in both, from official AMFI data updated {self.as_of:%d %b %Y}.")
+        return self.page(f"compare/{v.slug}/", title, desc, body, "versus")
+
+    def compare(self, vs: list[Versus] | None = None) -> str:
+        groups: dict[str, list[Versus]] = defaultdict(list)
+        for v in vs or []:
+            groups[v.category].append(v)
+        popular = "".join(f"<section><div class='section-head'><h2>{esc(cat)}</h2></div>{self.versus_links(items)}</section>"
+                          for cat, items in groups.items())
+        if popular:
+            popular = ("<section class='mt-4'><div class='section-head'><h2>Popular head-to-heads</h2></div>"
+                       "<p class='muted'>Two funds at a time, with rolling returns, calendar years, worst falls and the "
+                       f"same SIP, rebuilt from the data every night.</p></section>{popular}")
         body = """
 <header class="page-head">
   <h1>Compare <span class="grad">funds</span></h1>
@@ -979,7 +1217,7 @@ groups track different markets and can't be compared on return alone. Past retur
 </header>
 <div class="search js-search" data-mode="add"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
   <input class="form-control form-control-lg" type="search" placeholder="Add a fund" aria-label="Add a fund" autocomplete="off"><ul class="results" role="listbox"></ul></div>
-<div class="js-compare"></div>"""
+<div class="js-compare"></div>""" + popular
         return self.page("compare/", f"Compare mutual funds | {SITE_NAME}",
                          "Compare returns and SIP results of Indian mutual funds side by side.", body, "compare")
 
@@ -1058,12 +1296,23 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     print(f"referral partners: {len(r.partners)}")
     lists = best_lists(funds)
     r.best_by_cat = {b.cat_slug: b for b in lists}
+    versus = build_versus(funds, as_of, nav_file_reader(DIST / "data" / "nav"))
+    vs_by_code: dict[int, list[Versus]] = defaultdict(list)
+    vs_by_cat: dict[str, list[Versus]] = defaultdict(list)
+    for v in versus:
+        vs_by_cat[v.cat_slug].append(v)
+        for side in (v.a, v.b):
+            vs_by_code[side.fund.s.code].append(v)
+    for v in versus:
+        write(DIST / "compare" / v.slug / "index.html", r.versus_page(v, vs_by_cat[v.cat_slug]))
+    print(f"head-to-head pages: {len(versus)}")
     categories: dict[str, list[Fund]] = defaultdict(list)
     for f in funds.values():
         categories[f.cat_slug].append(f)
-        write(DIST / "fund" / f.slug / "index.html", r.fund_page(f, funds))
+        # A regular plan links to its direct plan's matchups.
+        write(DIST / "fund" / f.slug / "index.html", r.fund_page(f, funds, vs_by_code.get(f.s.code) or vs_by_code.get(f.pair)))
     for slug, members in categories.items():
-        write(DIST / "category" / slug / "index.html", r.category_page(slug, members))
+        write(DIST / "category" / slug / "index.html", r.category_page(slug, members, vs_by_cat.get(slug)))
     from pipeline.guides import build_guides
     guides = build_guides(funds, as_of, r.url, parquet)
     for g in guides:
@@ -1080,7 +1329,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "calculators" / "index.html", r.calculators_index(calcs))
     print(f"best lists: {len(lists)}, calculators: {len(calcs)}")
     write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists))
-    write(DIST / "compare" / "index.html", r.compare())
+    write(DIST / "compare" / "index.html", r.compare(versus))
     write(DIST / "portfolio" / "index.html", r.portfolio())
     features = ([(c.name, f"calculators/{c.slug}/", c.lead) for c in calcs]
                 + [("Portfolio check-up", "portfolio/", "Import your CAS and see your XIRR and what regular plans cost you.")]
@@ -1103,7 +1352,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
         urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("newsletter/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
                  r.url("privacy/")]
                 + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
-                + [r.url(f"guides/{g.slug}/") for g in guides])
+                + [r.url(f"guides/{g.slug}/") for g in guides] + [r.url(f"compare/{v.slug}/") for v in versus])
         urls += [r.url(f"category/{s}/") for s in categories] + [r.url(f"fund/{f.slug}/") for f in funds.values()]
         write(DIST / "sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n'
               '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'

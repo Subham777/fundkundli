@@ -567,6 +567,29 @@
     sync();
   }
 
+  // ------------------------------------------------------------------ head-to-head pages
+  // Growth of ₹100 in two funds from the same start date; the rest of the page is pre-rendered.
+  async function initVs(el) {
+    const codes = el.dataset.codes.split(",").map(Number), names = el.dataset.names.split("|");
+    const ranges = h("div", { class: "ranges" }), chart = h("div", { class: "chart" });
+    el.replaceChildren(h("div", { class: "chart-head" }, h("h2", {}, "Growth of ₹100"), ranges), chart);
+    const all = await Promise.all(codes.map(loadNav));
+    let years = 5;
+    const draw = (quiet = false) => {
+      const last = Math.min(...all.map((s) => s.days[s.days.length - 1]));
+      const common = Math.max(...all.map((s) => s.days[0]));
+      const from = years ? Math.max(common, yearsAgo(last, years)) : common;
+      const series = all.map((s, i) => {
+        const i0 = lowerBound(s.days, from), base = s.navs[i0], pts = [];
+        for (let j = i0; j < s.days.length && s.days[j] <= last; j++) pts.push([s.days[j], (100 * s.navs[j]) / base]);
+        return { label: names[i], color: COLORS[i], points: pts };
+      });
+      lineChart(chart, series, { fmt: (v) => "₹" + v.toFixed(0), tipFmt: (v) => "₹" + v.toFixed(1), quiet });
+    };
+    rangeButtons(ranges, "5Y", (y) => { years = y; draw(true); });
+    draw();
+  }
+
   // ------------------------------------------------------------------ newsletter sign-up
   // Posts to the Brevo form with isAjax=1 (without it Brevo drops the sign-up). Brevo then emails a confirmation
   // link (double opt-in). If the request is blocked, fall back to a normal form post in a new tab.
@@ -946,6 +969,7 @@
   $$(".js-chart").forEach(guard(initFundChart));
   $$(".js-sip").forEach(guard(initSip));
   $$(".js-dvr").forEach(guard(initDirectVsRegular));
+  $$(".js-vs").forEach(guard(initVs));
   $$(".js-calc").forEach(guard(initCalc));
   $$(".js-subscribe").forEach(initSubscribe);
   $$(".js-sortable").forEach(initSortable);
