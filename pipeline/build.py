@@ -229,6 +229,7 @@ class Renderer:
         self.site_url = site_url.rstrip("/") if site_url else None
         self.as_of = as_of
         self.best_by_cat: dict[str, BestList] = {}  # set by build() before pages that link to the lists
+        self.partners: list[dict] = []  # broker referral links from web/partners.json; none = no boxes
         self.layout = (WEB_DIR / "layout.html").read_text()
         # Cache-busting tag for CSS/JS URLs: GitHub Pages caches files for 10 minutes, and an old app.js
         # paired with new HTML (or the reverse) breaks pages right after a deploy.
@@ -289,6 +290,13 @@ are sent to our server (a Cloudflare Worker), which passes them to an AI model t
 AI, or Anthropic's Claude if we switch to it. Your IP address is used briefly to limit how many messages one
 visitor can send. We do not store chats; the conversation is kept only in your browser tab and is cleared when you
 close it. Don't type personal details such as your PAN, bank or folio numbers into the chat.</p>"""
+        referrals = ""
+        if self.partners:
+            referrals = f"""
+<h2>Referral links</h2>
+<p>Some pages link to investment platforms ({esc(", ".join(p["name"] for p in self.partners))}) with a referral code.
+If you open an account through one of these links, the platform may pay {SITE_NAME} a fee and may record that you came
+from this site. You pay nothing extra, and these links never affect the data, returns or rankings shown here.</p>"""
         body = f"""
 <h1>Privacy policy</h1>
 <p class="muted">Last updated {self.as_of:%d %B %Y}</p>
@@ -300,12 +308,33 @@ browser; they are never sent to us (the optional AI chat is the exception, descr
 GitHub's privacy statement</a>.</p>
 {chat}
 {ads}
+{referrals}
 <h2>Data sources</h2>
 <p>Fund data comes from the Association of Mutual Funds in India (AMFI). We do not collect data about your
 investments.</p>
 <h2>Contact</h2>
 <p>Questions about this policy: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p>"""
         return self.page("privacy/", f"Privacy policy | {SITE_NAME}", f"How {SITE_NAME} handles your data.", body, "privacy")
+
+    def partner_box(self, heading: str, text: str) -> str:
+        """Referral links to platforms that sell direct plans, with the disclosure beside them.
+        Kept off best-funds pages so a paid link never sits next to a ranking."""
+        if not self.partners:
+            return ""
+        links = []
+        for p in self.partners:
+            note = f"<span>{esc(p['note'])}</span>" if p.get("note") else ""
+            links.append(f"<a class='partner' href='{esc(p['url'])}' target='_blank' rel='sponsored noopener'>"
+                         f"<strong>{esc(p['name'])}</strong>{note}</a>")
+        links = "".join(links)
+        return f"""
+<section class="card partners" data-nosnippet>
+  <div class="card-head"><h2>{heading}</h2></div>
+  <p class="muted">{text}</p>
+  <div class="partner-row">{links}</div>
+  <p class="note mb-0">Referral links: {SITE_NAME} may earn a fee if you open an account through them, at no cost to you.
+  It never affects the data, returns or rankings on this site.</p>
+</section>"""
 
     def about(self, n_funds: int) -> str:
         body = f"""
@@ -385,6 +414,13 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <span class="muted">from {inr(f.sip5_invested)} invested</span></div>
 </section>"""
         chips = "".join(self.chip(t) for t in (s.amc, s.category, f"{s.plan} plan" if s.plan else "Single plan"))
+        if s.plan == "Regular" and pair:
+            partner_html = self.partner_box("Switch to the direct plan",
+                                            "The direct plan of this fund holds the same investments without the "
+                                            "distributor's commission. You can buy it on these platforms.")
+        else:
+            partner_html = self.partner_box("Invest in this fund", "Buy direct plans, with no distributor "
+                                            "commission, on these platforms.")
         best = self.best_by_cat.get(f.cat_slug)
         best_link = (f" <a href='{self.url(f'best/{best.slug}/')}'>See the top {esc(best.name.lower())} by "
                      f"{best.period}-year return</a>.") if best else ""
@@ -405,6 +441,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 </section>
 <section class="card"><div class="card-head"><h2>SIP calculator</h2></div><div class="js-sip" data-code="{s.code}"></div></section>
 {pair_html}
+{partner_html}
 <section class="cta d-flex justify-content-between align-items-center flex-wrap gap-3">
   <div><h2>How does it stack up?</h2><p class="muted">Put it next to up to three other funds.</p></div>
   <a class="btn btn-grad btn-lg" href="{self.url(f'compare/?f={s.code}')}">Compare funds</a>
@@ -540,7 +577,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   official AMFI data. Free, no sign-up.</p>
   <div class="search js-search"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
     <input class="form-control form-control-lg" type="search" placeholder="Search any fund, e.g. Parag Parikh Flexi Cap" aria-label="Search funds" autocomplete="off">
-    <kbd>/</kbd><ul class="results" role="listbox"></ul></div>
+    <kbd data-nosnippet>/</kbd><ul class="results" role="listbox"></ul></div>
   <div class="popular"><span class="muted small">Popular</span>{popular_html}</div>
   <div class="stats-row">
     <div><span class="mono stat-big">{n_funds:,}</span><span class="muted small">funds tracked</span></div>
@@ -794,6 +831,7 @@ groups track different markets and can't be compared on return alone. Past retur
   <p class="lead">{esc(c.lead)}</p>
 </header>
 <section class="card">{calc_widget(c)}</section>
+{self.partner_box("Start a SIP in a direct plan", "Direct plans skip the distributor's commission, so more of your money stays invested. You can start one on these platforms.")}
 <article class="prose">
   {c.body}
   <p class="note">Projections at a fixed yearly return, for illustration only. Real returns vary and are not
@@ -828,6 +866,19 @@ groups track different markets and can't be compared on return alone. Past retur
 <div class="js-compare"></div>"""
         return self.page("compare/", f"Compare mutual funds | {SITE_NAME}",
                          "Compare returns and SIP results of Indian mutual funds side by side.", body, "compare")
+
+
+def load_partners(path: Path) -> list[dict]:
+    """Broker referral links: [{"name": "...", "url": "https://...", "note": "optional short line"}]."""
+    if not path.exists():
+        return []
+    partners = json.loads(path.read_text())
+    for p in partners:
+        if not (isinstance(p.get("name"), str) and p["name"].strip()):
+            raise ValueError(f"{path}: every partner needs a name: {p}")
+        if not re.fullmatch(r"https://[^\s'\"<>]+", p.get("url", "")):
+            raise ValueError(f"{path}: {p['name']} needs an https:// url")
+    return partners
 
 
 def write(path: Path, text: str) -> None:
@@ -867,6 +918,8 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                                                     separators=(",", ":")))
 
     r = Renderer(base, site_url, as_of, adsense, agent_url)
+    r.partners = load_partners(WEB_DIR / "partners.json")
+    print(f"referral partners: {len(r.partners)}")
     lists = best_lists(funds)
     r.best_by_cat = {b.cat_slug: b for b in lists}
     categories: dict[str, list[Fund]] = defaultdict(list)

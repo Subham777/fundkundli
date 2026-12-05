@@ -469,3 +469,10 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .top3 strong { font-family: var(--mono); }
 .rank td.strong { font-weight: 700; }
 .prose .mono { font-family: var(--mono); background: rgb(0 0 0 / .25); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+/* Referral partners */
+.partner-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 4px 0 6px; }
+.partner { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line-2);
+  background: var(--surface); color: var(--text); transition: border-color .2s, transform .2s; }
+.partner:hover { border-color: rgb(34 211 238 / .55); transform: translateY(-2px); color: var(--text); }
+.partner strong::after { content: " ↗"; color: var(--muted); font-weight: 400; }
+.partner span { font-size: .85rem; color: var(--muted); }

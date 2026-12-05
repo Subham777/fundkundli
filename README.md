@@ -86,6 +86,21 @@ The site is served at `https://<user>.github.io/<repo>/` until you add a domain.
 
 Without `ADSENSE`, the site has no ads and no third-party scripts.
 
+### Broker referral links (optional)
+
+List your referral links in [web/partners.json](web/partners.json) and push:
+
+```json
+[
+  {"name": "Platform name", "url": "https://your-referral-link", "note": "One short line, optional"}
+]
+```
+
+Each link appears, with a disclosure, on every fund page ("Invest in this fund", or "Switch to the direct plan" on a
+regular plan) and on every calculator page, and the privacy page names the platforms. Links carry
+`rel="sponsored"`. They are kept off the best-funds pages on purpose, so a paid link never sits next to a ranking.
+An empty list (`[]`) shows nothing.
+
 ## AI assistant (optional)
 
 `agent/` is a Cloudflare Worker that adds **Kundli Baba**, a chat assistant. It uses free Cloudflare Workers AI (or Claude, optionally) with tools over the
