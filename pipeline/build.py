@@ -338,6 +338,7 @@ class Renderer:
             "{{site_name}}": esc(SITE_NAME),
             "{{contact}}": esc(CONTACT_EMAIL),
             "{{as_of}}": self.as_of.strftime("%d %b %Y"),
+            "{{year}}": str(self.as_of.year),
             "{{page_data}}": esc(json.dumps(data)),
             "{{head_extra}}": self.head_extra(),
             # One sign-up form per page: the footer form only where the page has none of its own.
@@ -470,7 +471,7 @@ unsubscribe link. We never share your address.</p>"""
 </section>"""
 
     def about(self, n_funds: int) -> str:
-        owner = (f'<a href="{OWNER_LINKEDIN}" rel="noopener" target="_blank">{OWNER_NAME}</a> (LinkedIn)'
+        owner = (f'<a href="{OWNER_LINKEDIN}" rel="noopener" target="_blank">{OWNER_NAME}</a>'
                  if OWNER_LINKEDIN else OWNER_NAME)
         body = f"""
 <h1>About {SITE_NAME}</h1>

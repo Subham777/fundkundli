@@ -37,7 +37,6 @@
         <li class="nav-item"><a class="nav-link" href="{{base}}compare/">Compare</a></li>
         <li class="nav-item"><a class="nav-link" href="{{base}}guides/">Guides</a></li>
         <li class="nav-item"><a class="nav-link" href="{{base}}about/">About</a></li>
-        <li class="nav-item ms-md-2"><a class="btn btn-grad btn-sm nav-contact" href="{{base}}contact/">Contact us</a></li>
       </ul>
     </div>
   </div>
@@ -47,14 +46,31 @@
 </main>
 <footer class="container foot">
   {{newsletter}}
-  <div class="d-flex flex-wrap gap-3 mb-3 foot-links">
-    <a href="{{base}}best/">Best funds</a><a href="{{base}}calculators/">Calculators</a><a href="{{base}}portfolio/">Portfolio check-up</a><a href="{{base}}capital-gains/">Capital gains</a><a href="{{base}}newsletter/">Weekly email</a><a href="{{base}}guides/">Guides</a><a href="{{base}}about/">About</a><a href="{{base}}contact/">Contact us</a><a href="{{base}}privacy/">Privacy</a><a href="{{base}}compare/">Compare</a>
-    <a href="mailto:{{contact}}">{{contact}}</a>
+  <div class="foot-grid">
+    <div class="foot-brand">
+      <a href="{{base}}" class="foot-logo"><img src="{{base}}static/logo.svg?v=6" alt="{{site_name}}" width="152" height="40" loading="lazy"></a>
+      <p>Every Indian mutual fund, decoded: real returns, costs and SIP results from official AMFI data, updated every night.</p>
+      <a class="foot-contact" href="{{base}}contact/"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 6h16v12H4z M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>Contact us</a>
+    </div>
+    <nav class="foot-col" aria-label="Tools">
+      <p class="foot-h">Tools</p>
+      <a href="{{base}}best/">Best funds</a><a href="{{base}}compare/">Compare</a><a href="{{base}}calculators/">Calculators</a><a href="{{base}}portfolio/">Portfolio check-up</a><a href="{{base}}capital-gains/">Capital gains</a>
+    </nav>
+    <nav class="foot-col" aria-label="Learn">
+      <p class="foot-h">Learn</p>
+      <a href="{{base}}guides/">Guides</a><a href="{{base}}newsletter/">Weekly email</a>
+    </nav>
+    <nav class="foot-col" aria-label="{{site_name}}">
+      <p class="foot-h">{{site_name}}</p>
+      <a href="{{base}}about/">About</a><a href="{{base}}contact/">Contact us</a><a href="{{base}}privacy/">Privacy</a><a href="mailto:{{contact}}">{{contact}}</a>
+    </nav>
   </div>
-  <p>NAV data from AMFI (amfiindia.com), updated {{as_of}}. {{site_name}} (FundKundli.in) is an independent project, not affiliated
-  with AMFI or any fund house.</p>
-  <p>For information only, not investment advice. Past returns do not guarantee future returns. Mutual fund
-  investments are subject to market risks; read all scheme documents carefully.</p>
+  <div class="foot-bottom">
+    <p>NAV data from AMFI (amfiindia.com), updated {{as_of}}. {{site_name}} (FundKundli.in) is an independent project, not affiliated
+    with AMFI or any fund house. For information only, not investment advice. Past returns do not guarantee future returns.
+    Mutual fund investments are subject to market risks; read all scheme documents carefully.</p>
+    <p class="foot-copy">© {{year}} {{site_name}}</p>
+  </div>
 </footer>
 </body>
 </html>
