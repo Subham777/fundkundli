@@ -1,0 +1,8 @@
+# Local DuckDB file; paths are relative to the repository root, where pipeline.warehouse runs dbt.
+fundkundli:
+  target: prod
+  outputs:
+    prod:
+      type: duckdb
+      path: data/warehouse.duckdb
+      threads: 4

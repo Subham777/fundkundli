@@ -1,0 +1,13 @@
+version: 2
+
+models:
+  - name: int_nav_clean
+    description: >
+      NAV history with spikes removed and splits and consolidations back-adjusted, so returns measure the
+      investment rather than the number of units. nav_as_published keeps AMFI's original value.
+    columns:
+      - name: code
+        data_tests: [not_null]
+      - name: nav
+        description: Adjusted NAV.
+        data_tests: [not_null]

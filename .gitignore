@@ -8,3 +8,5 @@ __pycache__/
 # Downloaded and generated data: rebuilt by the pipeline, never committed
 data/
 dist/
+dbt/target/
+dbt/logs/

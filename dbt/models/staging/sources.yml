@@ -1,0 +1,27 @@
+version: 2
+
+sources:
+  - name: pipeline
+    description: Parquet files written by the Python pipeline (pipeline/build.py and pipeline/warehouse.py).
+    meta:
+      external_location: "data/{name}.parquet"
+    tables:
+      - name: nav
+        description: >
+          Daily NAV history as stored: AMFI's history files, the saved history and tonight's NAVAll.txt merged,
+          one row per fund and day, newest source winning. Not yet corrected for splits or spikes.
+        columns:
+          - name: code
+            description: AMFI scheme code.
+          - name: d
+            description: NAV date.
+          - name: nav
+            description: Net asset value in rupees.
+      - name: adjustments
+        description: >
+          Corrections found by the Python pipeline (pipeline/series.py clean_series): one-day spikes to drop, and
+          unit splits and consolidations to back-adjust. One row per correction.
+      - name: funds
+        description: >
+          One row per fund on the site: AMFI details, matched expense ratio and size, and the returns the Python
+          pipeline computed (used to reconcile against dbt's own).

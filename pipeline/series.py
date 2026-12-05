@@ -21,6 +21,7 @@ MAX_GAP_DAYS = 7              # a return needs a NAV within a week of its start 
 @dataclass
 class CleanReport:
     spikes_removed: int = 0
+    spike_dates: list[dt.date] = field(default_factory=list)
     splits_adjusted: list[tuple[dt.date, int]] = field(default_factory=list)
     consolidations_adjusted: list[tuple[dt.date, int]] = field(default_factory=list)
 
@@ -40,6 +41,7 @@ def clean_series(dates: list[dt.date], navs: list[float], *, etf: bool = False
         if jumped and abs(v[i + 1] / v[i - 1] - 1) < 0.1:
             keep[i] = False
             report.spikes_removed += 1
+            report.spike_dates.append(d[i])
     d = [x for x, k in zip(d, keep) if k]
     v = [x for x, k in zip(v, keep) if k]
 

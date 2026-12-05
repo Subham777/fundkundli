@@ -27,7 +27,7 @@ from pathlib import Path
 
 import duckdb
 
-from pipeline import amfi
+from pipeline import amfi, warehouse
 from pipeline.best import TOP_N, BestList, best_lists, plural_name
 from pipeline.calculators import Calculator, build_calculators, calc_widget, category_rates
 from pipeline.costs import crore, load_costs, ter_of
@@ -214,7 +214,7 @@ def analyse(funds: dict[int, Fund], parquet: Path, nav_dir: Path, as_of: dt.date
         stats["funds"] += 1
         stats["spike_funds"] += rep.spikes_removed > 0
         stats["gap_funds"] += any((b - a).days > GAP_DAYS for a, b in zip(dates, dates[1:]))
-        f.cleaned = {"spikes": rep.spikes_removed, "splits": [(d.isoformat(), k) for d, k in rep.splits_adjusted],
+        f.cleaned = {"spikes": rep.spikes_removed, "spike_dates": [d.isoformat() for d in rep.spike_dates], "splits": [(d.isoformat(), k) for d, k in rep.splits_adjusted],
                      "consolidations": [(d.isoformat(), k) for d, k in rep.consolidations_adjusted]}
         f.start = dates[0]
         if len(navs) > 1 and (dates[-1] - dates[-2]).days <= MAX_GAP_DAYS:
@@ -670,6 +670,25 @@ which is closed again when the checks pass. Hover a chart for each build's value
         late = f": tonight AMFI had changed <strong>{corrected:,}</strong> NAVs it had already published" if corrected else ""
         cost_period = f" (average for {esc(c['aum_period'])})" if c.get("aum_period") else ""
         t = q["timing"]
+        dbt_html = ""
+        if q.get("dbt"):
+            d = q["dbt"]
+            marts = "".join(
+                f"<tr><td><a href='{self.url(f'data/marts/{m}.parquet')}' class='mono'>{m}</a></td><td class='num'>{k:,}</td></tr>"
+                for m, k in d.get("marts", {}).items())
+            dbt_html = f"""
+<section class="card">
+<div class="card-head"><h2>SQL models (dbt)</h2><span class="muted small">{d['models']} models · {d['passed']} of {d['tests']} tests pass · {d['seconds']:.0f}s</span></div>
+<p class="muted">Python finds the corrections, because that means walking along each fund's series. A dbt project then
+applies them in SQL (DuckDB) and builds the analytical tables in layers: <strong>staging</strong> (the stored data,
+renamed), <strong>intermediate</strong> (NAVs with corrections applied) and <strong>marts</strong> (returns, category
+statistics, direct against regular). Its tests check keys, relationships and allowed values, and one reconciles
+dbt's returns with the Python pipeline's for every fund: two independent implementations that must agree to within a
+hundred-thousandth of a percentage point.</p>
+<p class="muted"><a href="{self.url('dbt/')}">Browse the models, tests and lineage graph (dbt docs)</a>. The marts are
+published as Parquet files:</p>
+<div class="table-wrap"><table class="table align-middle mb-0"><thead><tr><th>Table</th><th class='num'>Rows</th></tr></thead><tbody>{marts}</tbody></table></div>
+</section>"""
         body = f"""
 <div class="page-head">
 <h1>Data quality report</h1>
@@ -684,6 +703,7 @@ number here is measured on the data behind the site, NAVs to {q['as_of']:%d %b %
 <div class="table-wrap"><table class="table align-middle mb-0 qc-table"><tbody>{check_rows}</tbody></table></div>
 </section>
 
+{dbt_html}
 <section class="card">
 <div class="card-head"><h2>From AMFI's file to the site</h2></div>
 <p class="muted">AMFI's file lists every plan and option of every scheme. Only plans an investor can still buy and
@@ -2154,6 +2174,10 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     print(f"cleaning: {stats['spikes']} spikes removed, {stats['splits']} unit splits adjusted")
     rank_in_category(funds)
     gap = direct_regular_gap(funds)
+    dbt_summary = warehouse.run(funds, DATA_DIR, DIST)
+    if dbt_summary:
+        print(f"dbt: {dbt_summary['models']} models, {dbt_summary['passed']} of {dbt_summary['tests']} tests pass "
+              f"({dbt_summary['seconds']}s)" + (f"; failed: {', '.join(dbt_summary['failed'])}" if dbt_summary["failed"] else ""))
 
     fields = ["code", "name", "amc", "asset", "category", "plan", "pair", "nav", "navDate",
               "r1", "r3", "r5", "r10", "start", "slug", "cat", "tax", "ter", "aum"]
@@ -2230,7 +2254,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     lo, hi = RETURN_BOUNDS
     q = {"as_of": as_of, "built": today_ist(),
          "universe": {"amfi": len(schemes), "kept": len(funds), "dropped": dict(dropped), "pairs": pairs},
-         "history": history_profile(parquet, today_ist()), "loaded": loaded, "cleaning": stats, "series": stats["funds"],
+         "history": history_profile(parquet, today_ist()), "loaded": loaded, "dbt": dbt_summary, "cleaning": stats, "series": stats["funds"],
          "recent_navs": sum(f.s.nav_date >= as_of - dt.timedelta(days=MAX_AGE_DAYS) for f in funds.values()),
          "odd_returns": [f.name for f in funds.values() if f.returns.get(1) is not None and not lo <= f.returns[1] <= hi],
          "costs": {"ter": sum(f.ter is not None for f in funds.values()), "aum": sum(f.aum is not None for f in funds.values()),

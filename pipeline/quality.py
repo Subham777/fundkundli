@@ -94,7 +94,17 @@ def run_checks(q: dict) -> list[Check]:
               f"{c['ter']:,} of {u['kept']:,} funds ({c['ter'] / max(u['kept'], 1):.1%}); target 90%."),
         Check("Fund sizes matched", c["aum"] / u["kept"] >= 0.9 if u["kept"] else False,
               f"{c['aum']:,} of {u['kept']:,} funds ({c['aum'] / max(u['kept'], 1):.1%}); target 90%."),
-    ]
+    ] + dbt_checks(q.get("dbt"))
+
+
+def dbt_checks(d: dict | None) -> list[Check]:
+    """The dbt layer's own tests, as one check (none when dbt didn't run)."""
+    if not d:
+        return []
+    detail = (f"{d['models']} models built; {d['passed']} of {d['tests']} dbt tests pass, including SQL returns "
+              "reconciled with the Python pipeline's for every fund")
+    return [Check("dbt models and tests", not d["failed"] and d["tests"] > 0,
+                  detail + (f". Failed: {', '.join(d['failed'])}." if d["failed"] else "."))]
 
 
 # ---------------------------------------------------------------- history across builds
