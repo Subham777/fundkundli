@@ -63,7 +63,7 @@ def test_history_file_keeps_one_record_per_day(tmp_path):
 def test_history_record_and_alert():
     q = {"built": TODAY, "as_of": AS_OF, "universe": {"kept": 100}, "costs": {"ter": 99, "aum": 98},
          "history": {"rows": 1000}, "cleaning": {"spikes": 1, "splits": 2}, "timing": {"total": 9.87},
-         "loaded": {"previous_rows": 990, "corrected": 3},
+         "loaded": {"rows": 1010, "previous_rows": 1000, "corrected": 3},   # history (tonight's funds) is smaller
          "checks": [quality.Check("A", True, "fine"), quality.Check("B", False, "3 bad rows.")]}
     r = quality.history_record(q)
     assert (r["newRows"], r["corrected"], r["passed"], r["failed"], r["seconds"]) == (10, 3, 1, ["B"], 9.9)

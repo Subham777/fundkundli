@@ -145,7 +145,7 @@ def history_record(q: dict) -> dict:
     loaded = q.get("loaded") or {}
     previous = loaded.get("previous_rows") or 0
     return {"built": q["built"].isoformat(), "asOf": q["as_of"].isoformat(), "funds": u["kept"], "rows": h["rows"],
-            "newRows": h["rows"] - previous if previous else None, "corrected": loaded.get("corrected"),
+            "newRows": loaded["rows"] - previous if previous else None, "corrected": loaded.get("corrected"),
             "spikes": cl["spikes"], "splits": cl["splits"], "ter": c["ter"], "aum": c["aum"],
             "with1y": q.get("with_1y"), "passed": sum(x.ok for x in q["checks"]), "checks": len(q["checks"]),
             "failed": [x.name for x in q["checks"] if not x.ok], "seconds": round(t["total"], 1)}
