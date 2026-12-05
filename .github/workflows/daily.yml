@@ -30,7 +30,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: pytest -q
-      - run: node --test tests/js/
+      - run: node --test tests/js/*.test.js
 
       - name: Restore saved NAV history
         run: |
