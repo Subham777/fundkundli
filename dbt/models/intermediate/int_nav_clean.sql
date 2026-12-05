@@ -13,9 +13,10 @@ spikes as (
     select code, nav_date from {{ ref('stg_adjustments') }} where kind = 'spike'
 ),
 
-kept as (
+kept as (   -- the stored history also keeps funds outside tonight's list; only the site's funds go on
     select n.*
     from {{ ref('stg_nav') }} n
+    semi join {{ ref('stg_funds') }} f on f.code = n.code
     anti join spikes s on s.code = n.code and s.nav_date = n.nav_date
 ),
 

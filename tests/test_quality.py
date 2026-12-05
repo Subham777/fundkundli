@@ -73,3 +73,21 @@ def test_history_record_and_alert():
     assert "1 failing data check:" in text and "- **B**: 3 bad rows." in text
     as_json["checks"][1]["ok"] = True
     assert quality.alert_text(as_json) is None
+
+
+def test_continuity_checks():
+    q = {"loaded": {"previous_rows": 100, "shrunk": 214, "retained_funds": 0},
+         "previous": {"built": "2026-12-04", "with1y": 3495}, "with_1y": 3299}
+    lost, vanished = quality.continuity_checks(q)
+    assert not lost.ok and "214 funds hold fewer" in lost.detail
+    assert not vanished.ok and "-5.6%" in vanished.detail
+    q = {"loaded": {"previous_rows": 100, "shrunk": 0}, "previous": {"built": "2026-12-04", "with1y": 3495}, "with_1y": 3490}
+    assert all(c.ok for c in quality.continuity_checks(q))
+    assert quality.continuity_checks({"loaded": {}}) == []     # first build: nothing to compare
+
+
+def test_last_record_skips_today(tmp_path):
+    path = tmp_path / "h.jsonl"
+    path.write_text('{"built": "2026-12-03"}\n{"built": "2026-12-04"}\n{"built": "2026-12-05"}\n')
+    assert quality.last_record(path, D(2026, 12, 5))["built"] == "2026-12-04"
+    assert quality.last_record(tmp_path / "missing.jsonl", D(2026, 12, 5)) is None

@@ -47,11 +47,16 @@ def exclusion_reason(s, as_of: dt.date, today: dt.date, active_days: int, specia
     return None
 
 
-def history_profile(parquet: Path, today: dt.date) -> dict:
-    """Counts straight from the stored NAV history: size, span, and rows that should never be there."""
+def history_profile(parquet: Path, today: dt.date, codes: list[int] | None = None) -> dict:
+    """Counts straight from the stored NAV history (only the given funds, if codes is set): size, span, and rows
+    that should never be there."""
     latest_ok = today + dt.timedelta(days=FORWARD_DAYS)
     con = duckdb.connect()
     src = f"'{parquet}'"
+    if codes is not None:
+        con.execute("CREATE TABLE universe (code INTEGER)")
+        con.executemany("INSERT INTO universe VALUES (?)", [(c,) for c in codes])
+        src = f"(SELECT * FROM '{parquet}' WHERE code IN (SELECT code FROM universe))"
     rows, funds, first, last, keys, bad, future = con.execute(f"""
         SELECT count(*), count(DISTINCT code), min(d), max(d), count(DISTINCT (code, d)),
                count(*) FILTER (WHERE nav IS NULL OR nav <= 0), count(*) FILTER (WHERE d > DATE '{latest_ok.isoformat()}')
@@ -94,7 +99,29 @@ def run_checks(q: dict) -> list[Check]:
               f"{c['ter']:,} of {u['kept']:,} funds ({c['ter'] / max(u['kept'], 1):.1%}); target 90%."),
         Check("Fund sizes matched", c["aum"] / u["kept"] >= 0.9 if u["kept"] else False,
               f"{c['aum']:,} of {u['kept']:,} funds ({c['aum'] / max(u['kept'], 1):.1%}); target 90%."),
-    ] + dbt_checks(q.get("dbt"))
+    ] + continuity_checks(q) + dbt_checks(q.get("dbt"))
+
+
+RETURNS_DROP = 0.97   # fewer funds with a 1-year return than this share of the previous build's is a warning
+
+
+def continuity_checks(q: dict) -> list[Check]:
+    """Checks against the previous build: history must never shrink, and returns must not vanish."""
+    out = []
+    loaded = q.get("loaded") or {}
+    if loaded.get("previous_rows"):
+        k = loaded.get("shrunk", 0)
+        out.append(Check("No fund lost history", k == 0,
+                         f"{k:,} fund{'s' * (k != 1)} hold fewer stored NAVs than after the previous build. "
+                         f"{loaded.get('retained_funds', 0):,} funds outside tonight's list keep their history in "
+                         "case they return."))
+    prev, now = q.get("previous"), q.get("with_1y")
+    if prev and prev.get("with1y") and now is not None:
+        share = now / prev["with1y"]
+        out.append(Check("Returns didn't vanish", share >= RETURNS_DROP,
+                         f"{now:,} funds have a 1-year return, against {prev['with1y']:,} on {prev['built']} "
+                         f"({share - 1:+.1%}; a fall of more than {1 - RETURNS_DROP:.0%} warns)."))
+    return out
 
 
 def dbt_checks(d: dict | None) -> list[Check]:
@@ -120,7 +147,7 @@ def history_record(q: dict) -> dict:
     return {"built": q["built"].isoformat(), "asOf": q["as_of"].isoformat(), "funds": u["kept"], "rows": h["rows"],
             "newRows": h["rows"] - previous if previous else None, "corrected": loaded.get("corrected"),
             "spikes": cl["spikes"], "splits": cl["splits"], "ter": c["ter"], "aum": c["aum"],
-            "passed": sum(x.ok for x in q["checks"]), "checks": len(q["checks"]),
+            "with1y": q.get("with_1y"), "passed": sum(x.ok for x in q["checks"]), "checks": len(q["checks"]),
             "failed": [x.name for x in q["checks"] if not x.ok], "seconds": round(t["total"], 1)}
 
 
@@ -136,6 +163,15 @@ def update_history(path: Path, record: dict) -> list[dict]:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
     return rows
+
+
+def last_record(path: Path, before: dt.date) -> dict | None:
+    """The latest saved record from a build before the given day, to compare tonight against."""
+    if not path.exists():
+        return None
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = [r for r in rows if r.get("built", "") < before.isoformat()]
+    return max(rows, key=lambda r: r["built"]) if rows else None
 
 
 def alert_text(q: dict) -> str | None:

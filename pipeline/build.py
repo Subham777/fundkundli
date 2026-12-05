@@ -37,7 +37,7 @@ from pipeline.gains import RULES as TAX_RULES
 from pipeline.gains import financial_year, fy_label, tax_class
 from pipeline.newsletter import build_issue as build_newsletter
 from pipeline.quality import (FORWARD_DAYS, GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason,
-                               history_profile, history_record, run_checks, update_history)
+                               history_profile, history_record, last_record, run_checks, update_history)
 from pipeline.newsletter import email_html, web_html
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_file_reader
@@ -120,8 +120,12 @@ def pair_plans(funds: dict[int, Fund]) -> int:
 # ---------------------------------------------------------------- history
 
 def load_history(funds: dict[int, Fund], parquet: Path) -> dict:
-    """Merge the saved history with tonight's downloads. Returns the row count, the rows the saved history had, and
-    how many saved NAVs AMFI has since changed (late corrections: the newer value wins)."""
+    """Merge the saved history with tonight's downloads.
+
+    The saved history is never pruned to tonight's universe: a fund that drops out for a night (a bad file, a rule
+    that misfires) keeps its years of history and gets it back when it returns. Readers filter to the universe.
+    Returns row counts, how many saved NAVs AMFI has since changed (late corrections: the newer value wins), and how
+    many funds now hold fewer NAVs than before (should always be 0)."""
     con = duckdb.connect()
     con.execute("CREATE TABLE universe (code INTEGER)")
     con.executemany("INSERT INTO universe VALUES (?)", [(c,) for c in funds])
@@ -153,31 +157,45 @@ def load_history(funds: dict[int, Fund], parquet: Path) -> dict:
             SELECT (SELECT count(*) FROM '{parquet}'),
                    (SELECT count(*) FROM '{parquet}' p JOIN newer n USING (code, d) WHERE abs(p.nav - n.nav) > 1e-6)
         """).fetchone()
+    cutoff = (today_ist() + dt.timedelta(days=FORWARD_DAYS)).isoformat()
+    if parquet.exists():
+        con.execute(f"CREATE TABLE before AS SELECT code, count(*) AS n FROM '{parquet}' GROUP BY code")
+    else:
+        con.execute("CREATE TABLE before (code INTEGER, n BIGINT)")
     tmp = parquet.with_suffix(".tmp.parquet")
     con.execute(f"""
         COPY (
             SELECT code, d, arg_max(nav, src) AS nav FROM (   -- newest source wins for each (code, day)
-                SELECT code, nav, d, src FROM (
-                    SELECT code, nav, d, 0 AS src FROM ({previous}) p
-                    UNION ALL
-                    SELECT code, nav, d, 1 AS src FROM ({history}) h
-                )
-                WHERE code IN (SELECT code FROM universe) AND nav > 0 AND d IS NOT NULL
-                  AND d <= DATE '{(today_ist() + dt.timedelta(days=FORWARD_DAYS)).isoformat()}'
+                SELECT code, nav, d, 0 AS src FROM ({previous}) p        -- every fund ever kept, never pruned
+                WHERE nav > 0 AND d IS NOT NULL AND d <= DATE '{cutoff}'
+                UNION ALL
+                SELECT code, nav, d, 1 AS src FROM ({history}) h         -- raw history: tonight's universe only
+                WHERE code IN (SELECT code FROM universe) AND nav > 0 AND d IS NOT NULL AND d <= DATE '{cutoff}'
                 UNION ALL
                 SELECT code, nav, d, 2 AS src FROM latest
             )
             GROUP BY code, d
             ORDER BY code, d
         ) TO '{tmp}' (FORMAT parquet, COMPRESSION zstd)""")
+    rows, universe_rows, retained = con.execute(f"""
+        SELECT count(*), count(*) FILTER (WHERE code IN (SELECT code FROM universe)),
+               count(DISTINCT code) FILTER (WHERE code NOT IN (SELECT code FROM universe))
+        FROM '{tmp}'""").fetchone()
+    shrunk = con.execute(f"""
+        SELECT count(*) FROM before b
+        LEFT JOIN (SELECT code, count(*) AS n FROM '{tmp}' GROUP BY code) a USING (code)
+        WHERE coalesce(a.n, 0) < b.n""").fetchone()[0]
     tmp.replace(parquet)
-    rows = con.execute(f"SELECT count(*) FROM '{parquet}'").fetchone()[0]
-    return {"rows": rows, "previous_rows": previous_rows, "corrected": corrected}
+    return {"rows": rows, "universe_rows": universe_rows, "retained_funds": retained, "shrunk": shrunk,
+            "previous_rows": previous_rows, "corrected": corrected}
 
 
-def iter_series(parquet: Path):
+def iter_series(parquet: Path, codes):
+    """Each fund's (code, dates, navs) for the given codes: the stored history also keeps funds outside tonight's universe."""
     con = duckdb.connect()
-    cur = con.execute(f"SELECT code, d, nav FROM '{parquet}' ORDER BY code, d")
+    con.execute("CREATE TABLE universe (code INTEGER)")
+    con.executemany("INSERT INTO universe VALUES (?)", [(c,) for c in codes])
+    cur = con.execute(f"SELECT code, d, nav FROM '{parquet}' WHERE code IN (SELECT code FROM universe) ORDER BY code, d")
     code, dates, navs = None, [], []
     while rows := cur.fetchmany(200_000):
         for c, d, v in rows:
@@ -206,7 +224,7 @@ def analyse(funds: dict[int, Fund], parquet: Path, nav_dir: Path, as_of: dt.date
     nav_dir.mkdir(parents=True, exist_ok=True)
     stats = {"spikes": 0, "splits": 0, "funds": 0, "spike_funds": 0, "gap_funds": 0}
     sip_start = add_years(as_of, -SIP_YEARS)
-    for code, dates, navs in iter_series(parquet):
+    for code, dates, navs in iter_series(parquet, funds):
         f = funds[code]
         dates, navs, rep = clean_series(dates, navs, etf=f.s.asset_class == "ETF" or "ETF" in f.s.category)
         stats["spikes"] += rep.spikes_removed
@@ -2160,8 +2178,9 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
 
     parquet = DATA_DIR / "nav.parquet"
     loaded = load_history(funds, parquet)
-    print(f"history: {loaded['rows']:,} NAV rows -> {parquet}, {loaded['corrected']:,} late corrections "
-          f"({time.time() - t0:.0f}s)")
+    print(f"history: {loaded['rows']:,} NAV rows -> {parquet} ({loaded['universe_rows']:,} for tonight's funds, "
+          f"{loaded['retained_funds']:,} funds kept outside it), {loaded['corrected']:,} late corrections, "
+          f"{loaded['shrunk']:,} funds lost rows ({time.time() - t0:.0f}s)")
     t_history = time.time() - t0
 
     if DIST.exists():
@@ -2254,7 +2273,9 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     lo, hi = RETURN_BOUNDS
     q = {"as_of": as_of, "built": today_ist(),
          "universe": {"amfi": len(schemes), "kept": len(funds), "dropped": dict(dropped), "pairs": pairs},
-         "history": history_profile(parquet, today_ist()), "loaded": loaded, "dbt": dbt_summary, "cleaning": stats, "series": stats["funds"],
+         "history": history_profile(parquet, today_ist(), list(funds)), "loaded": loaded, "dbt": dbt_summary,
+         "previous": last_record(DATA_DIR / "quality-history.jsonl", today_ist()),
+         "with_1y": sum(f.returns.get(1) is not None for f in funds.values()), "cleaning": stats, "series": stats["funds"],
          "recent_navs": sum(f.s.nav_date >= as_of - dt.timedelta(days=MAX_AGE_DAYS) for f in funds.values()),
          "odd_returns": [f.name for f in funds.values() if f.returns.get(1) is not None and not lo <= f.returns[1] <= hi],
          "costs": {"ter": sum(f.ter is not None for f in funds.values()), "aum": sum(f.aum is not None for f in funds.values()),
@@ -2284,7 +2305,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
               + "</urlset>\n")
         write(DIST / "robots.txt", f"User-agent: *\nAllow: /\nSitemap: {r.site_url}{r.url('sitemap.xml')}\n")
     write(DIST / "data" / "build.json", json.dumps({"asOf": as_of.isoformat(), "funds": len(funds), "pairs": pairs,
-                                                     "navRows": loaded["rows"], "cleaning": stats, "directRegularGap": gap,
+                                                     "navRows": loaded["universe_rows"], "cleaning": stats, "directRegularGap": gap,
                                                      "builtAt": dt.datetime.now(dt.timezone.utc).isoformat()}))
     if gap:
         print(f"direct vs regular: median 5y gap {gap['median'] * 100:.2f}%/yr across {gap['pairs']} pairs")
