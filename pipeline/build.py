@@ -568,9 +568,15 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <div class="section-head"><h2>Browse every category</h2></div>
   <div class="row g-3 cats">{''.join(blocks)}</div>
 </section>"""
-        site_schema = json.dumps({"@context": "https://schema.org", "@type": "WebSite", "name": SITE_NAME,
-                                  "alternateName": "fundkundli.in",
-                                  "url": (self.site_url or "") + self.url("")}).replace("</", "<\\/")
+        home = (self.site_url or "") + self.url("")
+        # Site name and logo for Google results: WebSite gives the name (and the one-word spelling people type),
+        # Organization the logo, which must be a crawlable raster image of at least 112x112.
+        site_schema = json.dumps([
+            {"@context": "https://schema.org", "@type": "WebSite", "name": SITE_NAME,
+             "alternateName": ["FundKundli", "fundkundli.in"], "url": home},
+            {"@context": "https://schema.org", "@type": "Organization", "name": SITE_NAME, "url": home,
+             "logo": home + "static/icon-512.png", "email": CONTACT_EMAIL},
+        ]).replace("</", "<\\/")
         body += f'\n<script type="application/ld+json">{site_schema}</script>'
         return self.page("", f"{SITE_NAME}: returns, SIP calculator and direct vs regular for every Indian mutual fund",
                          f"Free analysis of {n_funds:,} Indian mutual funds from official AMFI NAV data.", body, "home")
@@ -844,6 +850,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     if DIST.exists():
         shutil.rmtree(DIST)
     shutil.copytree(WEB_DIR / "static", DIST / "static")
+    shutil.copy(WEB_DIR / "favicon.ico", DIST / "favicon.ico")  # crawlers ask for /favicon.ico at the root
     stats = analyse(funds, parquet, DIST / "data" / "nav", as_of)
     print(f"cleaning: {stats['spikes']} spikes removed, {stats['splits']} unit splits adjusted")
     rank_in_category(funds)
