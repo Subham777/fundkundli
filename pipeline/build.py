@@ -30,6 +30,8 @@ from pipeline.best import TOP_N, BestList, best_lists
 from pipeline.calculators import Calculator, build_calculators, calc_widget, category_rates
 from pipeline.fetch import DATA_DIR, HISTORY_DIR, RAW_DIR
 from pipeline.fmt import esc, inr, pct, slugify, tone
+from pipeline.newsletter import email_html, web_html
+from pipeline.newsletter import build_issue as build_newsletter
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -229,7 +231,8 @@ class Renderer:
         self.site_url = site_url.rstrip("/") if site_url else None
         self.as_of = as_of
         self.best_by_cat: dict[str, BestList] = {}  # set by build() before pages that link to the lists
-        self.partners: list[dict] = []  # broker referral links from web/partners.json; none = no boxes
+        self.partners: list[dict] = []
+        self.newsletter_form: str | None = None  # Brevo sign-up form URL; none = no sign-up forms  # broker referral links from web/partners.json; none = no boxes
         self.layout = (WEB_DIR / "layout.html").read_text()
         # Cache-busting tag for CSS/JS URLs: GitHub Pages caches files for 10 minutes, and an old app.js
         # paired with new HTML (or the reverse) breaks pages right after a deploy.
@@ -259,6 +262,7 @@ class Renderer:
             "{{as_of}}": self.as_of.strftime("%d %b %Y"),
             "{{page_data}}": esc(json.dumps(data)),
             "{{head_extra}}": self.head_extra(),
+            "{{newsletter}}": self.subscribe_form("foot") if page_type != "newsletter" else "",
             "{{body}}": body,
         }.items():
             out = out.replace(key, value)
@@ -290,6 +294,13 @@ are sent to our server (a Cloudflare Worker), which passes them to an AI model t
 AI, or Anthropic's Claude if we switch to it. Your IP address is used briefly to limit how many messages one
 visitor can send. We do not store chats; the conversation is kept only in your browser tab and is cleared when you
 close it. Don't type personal details such as your PAN, bank or folio numbers into the chat.</p>"""
+        newsletter = ""
+        if self.newsletter_form:
+            newsletter = """
+<h2>Weekly email</h2>
+<p>If you subscribe to the weekly email, your email address is stored by our email provider, Brevo (Sendinblue SAS),
+to send it to you. You confirm your address once, and every email has an unsubscribe link. Brevo may record whether
+an email was opened or a link clicked. We don't share your address with anyone else.</p>"""
         referrals = ""
         if self.partners:
             referrals = f"""
@@ -309,6 +320,7 @@ saved only in your browser's local storage until you clear them. The site is ser
 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="nofollow">
 GitHub's privacy statement</a>.</p>
 {chat}
+{newsletter}
 {ads}
 {referrals}
 <h2>Data sources</h2>
@@ -317,6 +329,46 @@ investments.</p>
 <h2>Contact</h2>
 <p>Questions about this policy: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p>"""
         return self.page("privacy/", f"Privacy policy | {SITE_NAME}", f"How {SITE_NAME} handles your data.", body, "privacy")
+
+    def subscribe_form(self, where: str) -> str:
+        """Email sign-up posting to the Brevo form (double opt-in: Brevo emails a confirmation link)."""
+        if not self.newsletter_form:
+            return ""
+        return f"""
+<form class="subscribe subscribe-{where} js-subscribe" action="{esc(self.newsletter_form)}" method="post" novalidate>
+  <div class="subscribe-copy"><strong>Fund Kundli weekly</strong><span>How funds moved this week, category leaders and
+  one useful tool. Free, every Saturday. Unsubscribe any time.</span></div>
+  <div class="subscribe-row">
+    <input class="form-control" type="email" name="EMAIL" required placeholder="you@example.com" aria-label="Email address" autocomplete="email">
+    <input type="text" name="email_address_check" value="" tabindex="-1" autocomplete="off" aria-hidden="true" class="hp">
+    <input type="hidden" name="locale" value="en">
+    <button class="btn btn-grad" type="submit">Subscribe</button>
+  </div>
+  <p class="subscribe-msg small mb-0" aria-live="polite"></p>
+</form>"""
+
+    def newsletter_page(self, issue) -> str:
+        latest = ""
+        if issue:
+            latest = f"""
+<section class="card">
+  <div class="card-head"><h2>This week's issue</h2><span class="muted small">NAVs to {issue.as_of:%d %b %Y}</span></div>
+  <p class="lead mt-0">{esc(issue.subject)}</p>
+  <article class="prose issue">{web_html(issue)}</article>
+</section>"""
+        body = f"""
+<header class="page-head">
+  <h1>Fund Kundli <span class="grad">weekly</span></h1>
+  <p class="lead">One short email every Saturday: how each fund category moved, the biggest movers, the current
+  category leaders and one tool worth trying. Every number comes from official AMFI data.</p>
+</header>
+{self.subscribe_form("page") or '<p class="callout">Sign-ups open soon. Meanwhile, this page shows each week\'s issue.</p>'}
+{latest}
+<p class="note">Free. We use Brevo to send the email; you confirm your address once, and every email has an
+unsubscribe link. We never share your address.</p>"""
+        return self.page("newsletter/", f"Weekly mutual fund newsletter | {SITE_NAME}",
+                         "A free weekly email on Indian mutual funds: category moves, biggest movers and category "
+                         "leaders, from official AMFI data.", body, "newsletter")
 
     def partner_box(self, heading: str, text: str) -> str:
         """Referral links to platforms that sell direct plans, with the disclosure beside them.
@@ -602,6 +654,7 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
   <a class="btn btn-grad btn-lg" href="{self.url('portfolio/')}">Start the check-up</a>
 </section>
 {best_html}
+{self.subscribe_form("home")}
 {calcs_html}
 {guides_html}
 <section>
@@ -966,7 +1019,8 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def build(base: str, site_url: str | None, adsense: str | None = None, agent_url: str | None = None) -> None:
+def build(base: str, site_url: str | None, adsense: str | None = None, agent_url: str | None = None,
+          newsletter_form: str | None = None) -> None:
     t0 = time.time()
     schemes = amfi.parse_latest((RAW_DIR / "NAVAll.txt").read_text(encoding="utf-8"))
     funds = select_universe(schemes)
@@ -999,6 +1053,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                                                     separators=(",", ":")))
 
     r = Renderer(base, site_url, as_of, adsense, agent_url)
+    r.newsletter_form = newsletter_form
     r.partners = load_partners(WEB_DIR / "partners.json")
     print(f"referral partners: {len(r.partners)}")
     lists = best_lists(funds)
@@ -1027,6 +1082,16 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists))
     write(DIST / "compare" / "index.html", r.compare())
     write(DIST / "portfolio" / "index.html", r.portfolio())
+    features = ([(c.name, f"calculators/{c.slug}/", c.lead) for c in calcs]
+                + [("Portfolio check-up", "portfolio/", "Import your CAS and see your XIRR and what regular plans cost you.")]
+                + [(g.title, f"guides/{g.slug}/", g.summary) for g in guides])
+    issue = build_newsletter(funds, lists, gap, as_of, parquet, r.url, features)
+    write(DIST / "newsletter" / "index.html", r.newsletter_page(issue))
+    if issue and site_url:
+        write(DIST / "newsletter" / "latest" / "email.html", email_html(issue, r.site_url, r.url))
+        write(DIST / "newsletter" / "latest" / "meta.json", json.dumps(
+            {"asOf": issue.as_of.isoformat(), "subject": issue.subject, "preview": issue.preview}))
+    print(f"newsletter: {issue.subject if issue else 'skipped (not enough data)'}")
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))
     if adsense:
@@ -1035,7 +1100,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "404.html", r.page("404.html", "Page not found", "", "<h1>Page not found</h1><p><a href='"
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
-        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
+        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("newsletter/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
                  r.url("privacy/")]
                 + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
                 + [r.url(f"guides/{g.slug}/") for g in guides])
@@ -1059,12 +1124,15 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--site-url", help="public origin, e.g. https://example.com (enables sitemap and canonical links)")
     p.add_argument("--adsense", help="AdSense publisher ID, e.g. ca-pub-1234567890123456 (adds Auto ads and ads.txt)")
     p.add_argument("--agent-url", help="URL of the deployed assistant Worker (agent/); adds the chat widget")
+    p.add_argument("--newsletter-form", help="Brevo sign-up form URL (https://...sibforms.com/serve/...); adds sign-up forms")
     args = p.parse_args(argv)
     if args.adsense and not re.fullmatch(r"ca-pub-\d{10,20}", args.adsense):
         p.error("--adsense must look like ca-pub-1234567890123456")
     if args.agent_url and not re.fullmatch(r"https://[\w.-]+(/[\w./-]*)?|http://127\.0\.0\.1:\d+/?", args.agent_url):
         p.error("--agent-url must be an https:// URL")
-    build(args.base, args.site_url or None, args.adsense or None, args.agent_url or None)
+    if args.newsletter_form and not re.fullmatch(r"https://[\w-]+\.sibforms\.com/serve/[\w-]+", args.newsletter_form):
+        p.error("--newsletter-form must be a Brevo form URL like https://xxxx.sibforms.com/serve/MUIF...")
+    build(args.base, args.site_url or None, args.adsense or None, args.agent_url or None, args.newsletter_form or None)
 
 
 if __name__ == "__main__":

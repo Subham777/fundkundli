@@ -86,6 +86,24 @@ The site is served at `https://<user>.github.io/<repo>/` until you add a domain.
 
 Without `ADSENSE`, the site has no ads and no third-party scripts.
 
+### Weekly email (optional, Brevo)
+
+Every nightly build writes the week's issue from the data (`pipeline/newsletter.py`): `newsletter/latest/email.html`,
+its `meta.json`, and a web version at `/newsletter/`. The **Weekly newsletter** workflow sends the latest issue to your
+Brevo list every Saturday at 09:00 IST (`pipeline/send_newsletter.py`). It refuses data more than 4 days old and never
+sends the same week twice.
+
+1. In Brevo: **Contacts → Lists**, create a list and note its ID.
+2. **Contacts → Forms**, create a sign-up form for that list with **double opt-in** on. Under *Share*, copy the form
+   URL (`https://xxxx.sibforms.com/serve/...`).
+3. **Senders, domains & dedicated IPs**: authenticate the `fundkundli.in` domain (DNS records in GoDaddy) and add a
+   sender such as `newsletter@fundkundli.in`. Gmail addresses as senders get flagged as spam.
+4. **SMTP & API → API keys**: create a key.
+5. In GitHub, **Settings → Secrets and variables → Actions**: secret `BREVO_API_KEY`; variables `NEWSLETTER_FORM`
+   (the form URL), `BREVO_LIST_ID`, `NEWSLETTER_SENDER_EMAIL`, optionally `NEWSLETTER_SENDER_NAME`.
+6. Run **Daily update** (adds the sign-up forms), then run **Weekly newsletter** by hand with `test_to` set to your
+   address to get a test email first. Add yourself as a contact in Brevo if the test doesn't arrive.
+
 ### Broker referral links (optional)
 
 List your referral links in [web/partners.json](web/partners.json) and push:

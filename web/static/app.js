@@ -567,6 +567,34 @@
     sync();
   }
 
+  // ------------------------------------------------------------------ newsletter sign-up
+  // Posts to the Brevo form with isAjax=1 (without it Brevo drops the sign-up). Brevo then emails a confirmation
+  // link (double opt-in). If the request is blocked, fall back to a normal form post in a new tab.
+  function initSubscribe(form) {
+    const msg = $(".subscribe-msg", form), btn = $("button", form), email = $("input[type=email]", form);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) { msg.textContent = "Enter a valid email address."; email.focus(); return; }
+      if ($(".hp", form).value) return;                  // bots fill the hidden field
+      btn.disabled = true; msg.textContent = "Subscribing…";
+      try {
+        const r = await fetch(form.action + (form.action.includes("?") ? "&" : "?") + "isAjax=1", {
+          method: "POST", body: new URLSearchParams(new FormData(form)),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.success === false) throw new Error(j.message || "failed");
+        form.classList.add("done");
+        msg.textContent = "Almost done: check your inbox and click the link to confirm.";
+        email.value = "";
+      } catch (err) {
+        if (err instanceof TypeError) { form.target = "_blank"; form.submit(); msg.textContent = "Finish signing up in the new tab."; }
+        else msg.textContent = "That didn't work. Check the address and try again.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   // ------------------------------------------------------------------ calculator pages
   // Fixed-rate projections. Mirrors pipeline/calculators.py (which renders the default result); keep the two in step.
   const monthlyRate = (r) => Math.pow(1 + r, 1 / 12) - 1;
@@ -919,6 +947,7 @@
   $$(".js-sip").forEach(guard(initSip));
   $$(".js-dvr").forEach(guard(initDirectVsRegular));
   $$(".js-calc").forEach(guard(initCalc));
+  $$(".js-subscribe").forEach(initSubscribe);
   $$(".js-sortable").forEach(initSortable);
   $$(".js-filter").forEach(initFilter);
 })();

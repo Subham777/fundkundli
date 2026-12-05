@@ -498,3 +498,21 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 .flags li.warn::before { content: "!"; color: #fbbf24; }
 .flags li.ok::before { content: "✓"; color: var(--up); }
 .flags li.info::before { content: "i"; color: var(--cyan); }
+/* Newsletter sign-up */
+.subscribe { display: grid; grid-template-columns: 1fr minmax(280px, 440px); gap: 16px 28px; align-items: center;
+  padding: 20px 24px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--surface); margin: 28px 0; }
+.subscribe-foot { margin: 0 0 24px; }
+.subscribe-copy strong { display: block; font-size: 1.05rem; margin-bottom: 2px; }
+.subscribe-copy span { color: var(--muted); font-size: .92rem; }
+.subscribe-row { display: flex; gap: 8px; }
+.subscribe-row .form-control { flex: 1; min-width: 0; }
+.subscribe-msg { grid-column: 1 / -1; color: var(--muted); }
+.subscribe-msg:empty { display: none; }
+.subscribe.done .subscribe-msg { color: var(--up); }
+.subscribe .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+@media (max-width: 767.98px) { .subscribe { grid-template-columns: 1fr; } }
+.issue h2 { font-size: 1.2rem; margin-top: 1.4em; }
+.issue table { width: 100%; max-width: 420px; }
+.issue td { padding: 6px 0; border-bottom: 1px solid var(--line); }
+.issue td.num { text-align: right; font-family: var(--mono); }
+.issue .big { font-size: 1.8rem; font-weight: 700; font-family: var(--mono); background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; margin: 0; }

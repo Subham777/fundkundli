@@ -1,0 +1,44 @@
+name: Weekly newsletter
+
+# Sends the latest issue (built nightly by the Daily update workflow) to the Brevo list every Saturday morning.
+# Needs: secret BREVO_API_KEY; variables BREVO_LIST_ID, NEWSLETTER_SENDER_EMAIL (verified in Brevo), SITE_URL.
+on:
+  schedule:
+    - cron: "30 3 * * 6"   # Saturday 09:00 IST, after Friday's NAVs are in
+  workflow_dispatch:
+    inputs:
+      test_to:
+        description: "Send only a test to this address (leave empty to send to the whole list)"
+        required: false
+      dry_run:
+        description: "Dry run: check the issue but send nothing"
+        type: boolean
+        default: false
+
+concurrency:
+  group: newsletter
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Send
+        env:
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
+          BREVO_LIST_ID: ${{ vars.BREVO_LIST_ID }}
+          NEWSLETTER_SENDER_EMAIL: ${{ vars.NEWSLETTER_SENDER_EMAIL }}
+          NEWSLETTER_SENDER_NAME: ${{ vars.NEWSLETTER_SENDER_NAME }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          TEST_TO: ${{ inputs.test_to }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ -z "$BREVO_API_KEY" ] && [ "$DRY_RUN" != "true" ]; then
+            echo "BREVO_API_KEY is not set: newsletter not configured yet, nothing sent."; exit 0
+          fi
+          python -m pipeline.send_newsletter --site "$SITE_URL" ${TEST_TO:+--test-to "$TEST_TO"} $([ "$DRY_RUN" = "true" ] && echo --dry-run)

@@ -51,11 +51,13 @@ jobs:
       #   SITE_URL  your custom domain, e.g. https://example.in  (site then served at "/")
       #   ADSENSE   your AdSense publisher ID, e.g. ca-pub-1234567890123456
       #   AGENT_URL URL of the deployed assistant Worker (see agent/README.md); adds the chat widget
+      #   NEWSLETTER_FORM  Brevo sign-up form URL (https://xxxx.sibforms.com/serve/...); adds the email sign-up
       - name: Build site
         env:
           SITE_URL: ${{ vars.SITE_URL }}
           ADSENSE: ${{ vars.ADSENSE }}
           AGENT_URL: ${{ vars.AGENT_URL }}
+          NEWSLETTER_FORM: ${{ vars.NEWSLETTER_FORM }}
         run: |
           if [ -n "$SITE_URL" ]; then
             BASE="/"
@@ -63,7 +65,7 @@ jobs:
             BASE="/${{ github.event.repository.name }}/"
             SITE_URL="https://${{ github.repository_owner }}.github.io"
           fi
-          python -m pipeline.build --base "$BASE" --site-url "$SITE_URL" ${ADSENSE:+--adsense "$ADSENSE"} ${AGENT_URL:+--agent-url "$AGENT_URL"}
+          python -m pipeline.build --base "$BASE" --site-url "$SITE_URL" ${ADSENSE:+--adsense "$ADSENSE"} ${AGENT_URL:+--agent-url "$AGENT_URL"} ${NEWSLETTER_FORM:+--newsletter-form "$NEWSLETTER_FORM"}
 
       - name: Save NAV history
         run: |
