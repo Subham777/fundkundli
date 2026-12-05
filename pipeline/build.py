@@ -302,7 +302,9 @@ from this site. You pay nothing extra, and these links never affect the data, re
 <p class="muted">Last updated {self.as_of:%d %B %Y}</p>
 <h2>What we collect</h2>
 <p>{SITE_NAME} has no accounts and no sign-up. Searches, calculator inputs and comparisons run entirely in your
-browser; they are never sent to us (the optional AI chat is the exception, described below). The site is served by GitHub Pages, which may keep standard server logs
+browser; they are never sent to us (the optional AI chat is the exception, described below). The portfolio
+check-up reads your account statement inside your browser and never uploads it; the funds and amounts it finds are
+saved only in your browser's local storage until you clear them. The site is served by GitHub Pages, which may keep standard server logs
 (such as IP address and browser type) for security, as described in
 <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="nofollow">
 GitHub's privacy statement</a>.</p>
@@ -594,6 +596,11 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
     <p class="muted">Up to four funds on one chart and one table, from the same start date.</p></a></div>
 </section>
 {gap_html}
+<section class="cta d-flex justify-content-between align-items-center flex-wrap gap-3">
+  <div><h2>Check your own portfolio</h2><p class="muted">Import your CAS and see your XIRR, what regular plans cost you,
+  and red flags. Runs in your browser; nothing is uploaded.</p></div>
+  <a class="btn btn-grad btn-lg" href="{self.url('portfolio/')}">Start the check-up</a>
+</section>
 {best_html}
 {calcs_html}
 {guides_html}
@@ -855,6 +862,62 @@ groups track different markets and can't be compared on return alone. Past retur
                          "Free mutual fund calculators: SIP, step-up SIP, lump sum, SWP and goal planner, with real "
                          "category returns from AMFI data.", body, "calculators")
 
+    def portfolio(self) -> str:
+        body = f"""
+<header class="page-head">
+  <div class="chips">{self.chip("Free")}{self.chip("Private: nothing is uploaded")}</div>
+  <h1>Portfolio <span class="grad">check-up</span></h1>
+  <p class="lead">See what your mutual funds are really worth, what regular plans cost you in commission, where your
+  money sits, and which funds have lagged their category.</p>
+</header>
+<section class="card glow-card" id="import">
+  <div class="card-head"><h2>Import your statement</h2></div>
+  <p class="muted">Use the Consolidated Account Statement (CAS) PDF from CAMS or KFintech. It lists every fund you
+  hold, across all fund houses. The file is read inside your browser and never sent anywhere.</p>
+  <div class="js-portfolio-import"></div>
+  <details class="howto">
+    <summary>How to get your CAS (free, takes 2 minutes)</summary>
+    <ol>
+      <li>Go to <a href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement" rel="nofollow noopener" target="_blank">CAMS → Consolidated Account Statement</a>
+      (or the CAS page on <a href="https://mfs.kfintech.com/investor/General/ConsolidatedAccountStatement" rel="nofollow noopener" target="_blank">KFintech</a>).</li>
+      <li>Choose <strong>Detailed</strong> (it includes transactions, needed for XIRR) and the period
+      <strong>Specific period</strong> from your first investment to today.</li>
+      <li>Enter the email registered with your folios and choose a password for the PDF.</li>
+      <li>The statement arrives by email in a few minutes. Open it here with that password.</li>
+    </ol>
+  </details>
+</section>
+<section class="card">
+  <div class="card-head"><h2>Or add funds by hand</h2></div>
+  <div class="search js-search" data-mode="add"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input class="form-control" type="search" placeholder="Search a fund you hold" aria-label="Add a fund" autocomplete="off"><ul class="results" role="listbox"></ul></div>
+</section>
+<div class="js-portfolio"></div>
+{self.partner_box("Switch regular plans to direct", "If you hold regular plans, you can buy the direct plan of the same fund on these platforms and stop paying commission on new money.")}
+<article class="prose">
+  <h2>What this check-up does</h2>
+  <ul>
+    <li><strong>Value and XIRR.</strong> Current value from the latest NAV, and your real yearly return (XIRR) from
+    every purchase and redemption in the statement.</li>
+    <li><strong>Cost of regular plans.</strong> For each regular plan, the gap between its return and the direct
+    plan of the same fund over 3 years, turned into rupees a year on your holding.</li>
+    <li><strong>Where your money is.</strong> Split by asset class, category and fund house.</li>
+    <li><strong>Red flags.</strong> Several funds in one category, funds in the bottom quarter of their category
+    over 3 and 5 years, and too much with one fund house.</li>
+  </ul>
+  <h2>Your privacy</h2>
+  <p>The statement is opened and read by code running in your browser; it is never uploaded to {SITE_NAME} or anyone
+  else. Your PAN, name, email and folio numbers are not read or kept. The funds and amounts are saved in this browser
+  only, so the check-up is still here when you come back; <em>Clear portfolio</em> deletes them.</p>
+  <p class="note">This check-up is information, not investment advice. Past returns do not predict future returns.</p>
+</article>
+<script defer src="{self.url('static/cas.js')}?v={self.version}"></script>
+<script defer src="{self.url('static/portfolio.js')}?v={self.version}"></script>"""
+        return self.page("portfolio/", f"Mutual Fund Portfolio Analyser: XIRR, commission and overlap check | {SITE_NAME}",
+                         "Free mutual fund portfolio check-up: import your CAMS or KFintech CAS and see XIRR, the "
+                         "commission regular plans cost you, allocation and red flags. Runs in your browser.",
+                         body, "portfolio")
+
     def compare(self) -> str:
         body = """
 <header class="page-head">
@@ -866,6 +929,23 @@ groups track different markets and can't be compared on return alone. Past retur
 <div class="js-compare"></div>"""
         return self.page("compare/", f"Compare mutual funds | {SITE_NAME}",
                          "Compare returns and SIP results of Indian mutual funds side by side.", body, "compare")
+
+
+def isin_map(schemes: list[amfi.Scheme], funds: dict[int, Fund]) -> dict[str, list[int]]:
+    """ISIN -> [code of a fund on the site, 1 if that is the holding itself, 0 if it is the growth option of the
+    same scheme and plan (for IDCW holdings, whose own NAV the site doesn't track)]. Used to read statements."""
+    growth = {(f.s.amc.lower(), amfi._norm(f.s.name), f.s.plan): code for code, f in funds.items()}
+    out: dict[str, list[int]] = {}
+    for s in schemes:
+        if s.code in funds:
+            target = [s.code, 1]
+        elif (code := growth.get((s.amc.lower(), amfi._norm(s.name), s.plan))) is not None:
+            target = [code, 0]
+        else:
+            continue
+        for isin in s.extra.get("isins", []):
+            out.setdefault(isin, target)
+    return out
 
 
 def load_partners(path: Path) -> list[dict]:
@@ -914,6 +994,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
                                              for y in PERIODS],
                  f.start.isoformat() if f.start else None, f.slug, f.cat_slug]
                 for f in sorted(funds.values(), key=lambda f: f.name)]
+    write(DIST / "data" / "isin.json", json.dumps(isin_map(schemes, funds), separators=(",", ":")))
     write(DIST / "data" / "funds.json", json.dumps({"asOf": as_of.isoformat(), "fields": fields, "funds": rows_out},
                                                     separators=(",", ":")))
 
@@ -945,6 +1026,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     print(f"best lists: {len(lists)}, calculators: {len(calcs)}")
     write(DIST / "index.html", r.home(categories, gap, funds, guides, calcs, lists))
     write(DIST / "compare" / "index.html", r.compare())
+    write(DIST / "portfolio" / "index.html", r.portfolio())
     write(DIST / "privacy" / "index.html", r.privacy())
     write(DIST / "about" / "index.html", r.about(len(funds)))
     if adsense:
@@ -953,7 +1035,7 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
     write(DIST / "404.html", r.page("404.html", "Page not found", "", "<h1>Page not found</h1><p><a href='"
                                     + r.url("") + "'>Go to the home page</a></p>", "404"))
     if site_url:
-        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
+        urls = ([r.url(""), r.url("best/"), r.url("calculators/"), r.url("portfolio/"), r.url("compare/"), r.url("guides/"), r.url("about/"),
                  r.url("privacy/")]
                 + [r.url(f"best/{b.slug}/") for b in lists] + [r.url(f"calculators/{c.slug}/") for c in calcs]
                 + [r.url(f"guides/{g.slug}/") for g in guides])

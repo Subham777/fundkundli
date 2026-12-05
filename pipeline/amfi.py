@@ -180,6 +180,7 @@ def parse_latest(text: str) -> list[Scheme]:
             isin=isin,
             nav=nav_val if nav_val and nav_val > 0 else None,
             nav_date=parse_amfi_date(date),
+            extra={"isins": [i for i in (isin1, isin2) if i and i != "-"]},
         ))
     return schemes
 

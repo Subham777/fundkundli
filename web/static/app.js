@@ -907,11 +907,14 @@
   }
 
   // ------------------------------------------------------------------ boot
+  // Shared with page scripts loaded after this one (portfolio.js).
+  window.FK = { PAGE, BASE, DAY, $, $$, h, inr, pct, shortInr, fmtDay, isoToDay, dayToIso, loadFunds, initSearch, xirr,
+    stat, swapStats, numberField, fundUrl, roll, whenVisible };
   initMotion();
   if (PAGE.agent) initChat();
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });
   if (PAGE.page === "compare") guard(initCompare)($(".js-compare"));
-  else $$(".js-search").forEach((box) => initSearch(box, (f) => { location.href = fundUrl(f); }));
+  else if (PAGE.page !== "portfolio") $$(".js-search").forEach((box) => initSearch(box, (f) => { location.href = fundUrl(f); }));
   $$(".js-chart").forEach(guard(initFundChart));
   $$(".js-sip").forEach(guard(initSip));
   $$(".js-dvr").forEach(guard(initDirectVsRegular));
