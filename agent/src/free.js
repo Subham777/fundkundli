@@ -36,10 +36,14 @@ a small list with one figure per line (returns, NAV, expense ratio, fund size), 
 separate sentences. No headings, no tables.`;
 
 // Placed after the DATA, where a small model reads it last: it follows this far better than the system prompt.
-const FORMAT = `FORMAT: one short opening sentence naming the fund (or category) and the data date. Then a markdown list, \
-one figure per line, each line starting with "- " (for a ranking: "- <fund name>: <return> a year", one fund per line). \
-Then the link as [<short fund name> page](Page URL), and the caution, each as its own sentence. No sentence longer than \
-about 25 words.`;
+const FORMAT = `FORMAT:
+1. One short opening sentence. For one fund: its name and the data date. For a ranking: the category, the period \
+and the data date, e.g. "Top 3 small cap funds by 3-year return, as of <date>:".
+2. A markdown list, one figure per line, each line starting with "- ". Name the period on every return, e.g. \
+"- 5-year return: <x>% a year" (never just "returns"). Give the figures the question asks about first. For a \
+ranking, one fund per line with its link: "- [<fund name>](<its Page URL>): <return> a year".
+3. For one fund, its link on its own line: [<short fund name> page](<Page URL>).
+4. The caution as the last line. No sentence longer than about 25 words.`;
 
 const NO_DATA = "🙏 Baba won't guess numbers. Name the fund more fully (for example \"SBI Small Cap\") and I'll " +
   "read its kundli from Fund Kundli's data.";
