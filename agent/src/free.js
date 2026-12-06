@@ -35,6 +35,12 @@ sentence joined by commas and "and". For a fund's figures, write one line naming
 a small list with one figure per line (returns, NAV, expense ratio, fund size), then the link and the caution as \
 separate sentences. No headings, no tables.`;
 
+// Placed after the DATA, where a small model reads it last: it follows this far better than the system prompt.
+const FORMAT = `FORMAT: one short opening sentence naming the fund (or category) and the data date. Then a markdown list, \
+one figure per line, each line starting with "- " (for a ranking: "- <fund name>: <return> a year", one fund per line). \
+Then the link as [<short fund name> page](Page URL), and the caution, each as its own sentence. No sentence longer than \
+about 25 words.`;
+
 const NO_DATA = "🙏 Baba won't guess numbers. Name the fund more fully (for example \"SBI Small Cap\") and I'll " +
   "read its kundli from Fund Kundli's data.";
 const FUND_FIGURE = /\d+(?:\.\d+)?\s?%|₹\s?\d/;
@@ -59,7 +65,7 @@ async function run(ai, model, params) {
 export async function answerFree(ai, model, history, data, context) {
   const { lines, user } = await gather(data, history, context);
   const dataBlock = lines.length
-    ? `DATA (the only source for figures; copy them exactly):\n${lines.join("\n")}`
+    ? `DATA (the only source for figures; copy them exactly):\n${lines.join("\n")}\n\n${FORMAT}`
     : "DATA: none for this question. Don't state any fund's returns, NAV, rank or SIP value.";
   const last = history.at(-1);
   const messages = [{ role: "system", content: FREE_SYSTEM }, ...history.slice(0, -1),

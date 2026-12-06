@@ -122,6 +122,8 @@ test("tidyLinks: links read as words, never a raw address", () => {
   assert.equal(tidyLinks(`See <${u}>`), `See [fund page](${u})`);
   assert.equal(tidyLinks("Ranking: https://fundkundli.in/category/equity-small-cap/"),
     "Ranking: [category page](https://fundkundli.in/category/equity-small-cap/)");
+  assert.equal(tidyLinks(`More on its [Page](${u}).`), `More on its [fund page](${u}).`);
+  assert.equal(tidyLinks(`Click [here](${u}).`), `Click [fund page](${u}).`);
   const good = `See the [SBI Small Cap page](${u}).`;
   assert.equal(tidyLinks(good), good);   // a worded link is left alone
   assert.equal(tidyLinks("No links here, 12.9% a year."), "No links here, 12.9% a year.");
