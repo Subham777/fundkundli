@@ -34,6 +34,12 @@ DuckDB                   read the gzipped history in place, keep the ~4,000 fund
 pipeline/series.py       per fund: drop one-day data-entry spikes, back-adjust unit splits,
                          trailing CAGR, 5-year SIP, category ranks
         ▼
+dbt/ (dbt-duckdb)        staging -> int_nav_clean -> marts, 27 tests, including one that reconciles
+                         SQL returns with Python's for every fund; docs at /dbt/, marts at /data/marts/
+        ▼
+pipeline/quality.py      11 checks on tonight's data and against last night's -> /data-quality/;
+                         a failing check opens a GitHub issue (pipeline/alert.py)
+        ▼
 dist/                    funds.json (search index), nav/<code>.json (delta-encoded, ~5x smaller),
                          a pre-rendered HTML page per fund and per category, sitemap.xml
         ▼
@@ -55,13 +61,18 @@ pipeline, so pages need no server.
 - **Clean, but visibly.** Spikes and splits are fixed with simple, tested rules; split adjustments are
   shown on the fund page.
 - **Incremental daily runs.** The cleaned history is saved as a release asset; each night only the
-  latest NAVs and the last 30 days of history are downloaded (to pick up AMFI's corrections).
+  latest NAVs and the last 30 days of history are downloaded (to pick up AMFI's corrections). Stored rows
+  are never pruned: a fund that drops off the list for a night keeps its history, and a run whose history
+  shrank is not saved.
+- **Checked every night.** The [data quality report](https://fundkundli.in/data-quality/) shows what each
+  step kept, dropped and fixed, the checks and their trend. Checks warn rather than block the deploy, and a
+  failure opens a GitHub issue labelled `data-quality`, closed again once they pass.
 
 ## Run it locally
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -e ".[dev,dbt]"     # dbt is optional: without it the site builds without the warehouse layer
 python -m pipeline.fetch latest
 python -m pipeline.fetch history --since 2013-01-01   # ~5 GB, about 1.5 hours the first time
 python -m pipeline.build
@@ -136,8 +147,8 @@ set the `AGENT_URL` repository variable.
 ## Roadmap
 
 - Portfolio overlap between funds (from fund houses' monthly portfolio disclosures)
-- Portfolio check-up from a CAMS/KFintech CAS statement, parsed entirely in the browser
-- Expense ratios, AUM and fund manager history
+- Fund manager history
+- Daily raw snapshots of AMFI's files, and a change history of scheme details (renames, category moves, fees)
 
 ## Data and disclaimer
 

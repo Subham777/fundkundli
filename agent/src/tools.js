@@ -127,7 +127,8 @@ export const TOOLS = [
     name: "get_fund",
     description:
       "Full facts for one scheme: category, plan (Direct/Regular), latest NAV, trailing 1/3/5/10-year returns " +
-      "(annualised decimals), its rank in its category for each period, the returns of its Direct/Regular twin, " +
+      "(annualised decimals), its rank in its category for each period, expense ratio (TER, a decimal a year) and " +
+      "fund size (average AUM in ₹ crore, latest quarter) where known, the returns of its Direct/Regular twin, " +
       "and its page URL on Fund Kundli. Pass the fund's name as the user wrote it; the best match is used.",
     input_schema: {
       type: "object",
@@ -227,6 +228,7 @@ export async function runTool(data, name, input) {
         dataAsOf: db.asOf, code: f.code, name: f.name, fundHouse: f.amc, assetClass: f.asset, category: f.category,
         plan: f.plan, nav: f.nav, navDate: f.navDate, historyStarts: f.start,
         returns: { "1y": f.r1, "3y": f.r3, "5y": f.r5, "10y": f.r10 }, rankInCategory: ranks,
+        expenseRatio: f.ter ?? null, aumCrore: f.aum ?? null,
         twin: twin ? { ...brief(twin), url: data.url(twin) } : null, url: data.url(f),
       };
     }

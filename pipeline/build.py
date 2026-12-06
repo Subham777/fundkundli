@@ -36,9 +36,20 @@ from pipeline.fmt import esc, inr, pct, slugify, tone
 from pipeline.gains import RULES as TAX_RULES
 from pipeline.gains import financial_year, fy_label, tax_class
 from pipeline.newsletter import build_issue as build_newsletter
-from pipeline.quality import (FORWARD_DAYS, GAP_DAYS, MAX_AGE_DAYS, REASONS, RETURN_BOUNDS, exclusion_reason,
-                               history_profile, history_record, last_record, run_checks, update_history)
 from pipeline.newsletter import email_html, web_html
+from pipeline.quality import (
+    FORWARD_DAYS,
+    GAP_DAYS,
+    MAX_AGE_DAYS,
+    REASONS,
+    RETURN_BOUNDS,
+    exclusion_reason,
+    history_profile,
+    history_record,
+    last_record,
+    run_checks,
+    update_history,
+)
 from pipeline.series import MAX_GAP_DAYS, add_years, clean_series, sip, trailing_return
 from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_file_reader
 
@@ -482,7 +493,7 @@ investments.</p>
   <p class="lead">One short email every Saturday: how each fund category moved, the biggest movers, the current
   category leaders and one tool worth trying. Every number comes from official AMFI data.</p>
 </header>
-{self.subscribe_form("page") or '<p class="callout">Sign-ups open soon. Meanwhile, this page shows each week\'s issue.</p>'}
+{self.subscribe_form("page") or '<p class="callout">Sign-ups open soon. Meanwhile, this page shows each week’s issue.</p>'}
 {latest}
 <p class="note">Free. We use Brevo to send the email; you confirm your address once, and every email has an
 unsubscribe link. We never share your address.</p>"""
@@ -1418,8 +1429,8 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
         f, pts = hero["fund"], hero["points"]
         w, h, pad = 420, 170, 6
         top = max(p[1] for p in pts) * 1.04
-        x = lambda i: pad + (w - 2 * pad) * i / (len(pts) - 1)  # noqa: E731
-        y = lambda v: h - pad - (h - 2 * pad) * v / top  # noqa: E731
+        x = lambda i: pad + (w - 2 * pad) * i / (len(pts) - 1)
+        y = lambda v: h - pad - (h - 2 * pad) * v / top
         value = " ".join(f"{x(i):.1f},{y(p[1]):.1f}" for i, p in enumerate(pts))
         invested = " ".join(f"{x(i):.1f},{y(p[2]):.1f}" for i, p in enumerate(pts))
         area = f"M{x(0):.1f},{h - pad} L" + value.replace(" ", " L") + f" L{x(len(pts) - 1):.1f},{h - pad} Z"

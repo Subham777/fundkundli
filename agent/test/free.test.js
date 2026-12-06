@@ -62,6 +62,9 @@ test("figure check: only figures present in the data (or the user's words) pass"
 test("gather: fund page, SIP and a follow-up question", { skip }, async () => {
   const g = await gather(data, user("₹10,000 SIP in SBI Small Cap since Jan 2020?"), null);
   assert.match(g.lines.join("\n"), /FUND: SBI Small Cap Fund - Direct Growth/);
+  const costs = g.lines[1].match(/expense ratio (\d\.\d\d)% a year \| fund size (₹[\d,]+) crore/);
+  assert.ok(costs, "FUND line carries expense ratio and fund size");
+  assert.ok(checkFigures(`Its expense ratio is ${costs[1]}% and it manages ${costs[2]} crore.`, g.lines, ""));
   assert.match(g.lines.join("\n"), /SIP: ₹10,000 a month in SBI Small Cap Fund - Direct Growth from 2020-01-01 to .*invested ₹/);
   const page = await gather(data, user("Read this fund's kundli"), { code: 122639 });
   assert.match(page.lines[1], /^FUND: Parag Parikh Flexi Cap Fund - Direct Growth/);

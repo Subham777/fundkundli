@@ -3,7 +3,7 @@
  *
  * Two ways to answer:
  *   - Free (default): Cloudflare Workers AI, an open model, no API key. The Worker looks up the data and the
- *     model writes the reply (free.js). Free plan: roughly 100 questions a day, then "come back tomorrow";
+ *     model writes the reply (free.js). Free plan: roughly 100-200 questions a day, then "come back tomorrow";
  *     nothing is ever billed.
  *   - Claude: set the ANTHROPIC_API_KEY secret and it is used instead (paid per question).
  *
@@ -46,8 +46,9 @@ show the relevant data neutrally (for example a category ranking, labelled as pa
 SEBI-registered adviser for personal advice.
 - Past returns do not predict future returns; say so whenever you rank or compare funds by return.
 - Returns from tools are decimals (0.123 means 12.3%). Trailing 3/5/10-year returns are annualised.
-- The data has no expense ratios, AUM, holdings or ratings. If asked, say Fund Kundli doesn't have them and \
-point to the fund house or AMFI.
+- get_fund gives each fund's expense ratio (TER, a decimal a year: 0.0066 means 0.66%) and fund size (average \
+AUM for the latest quarter, in ₹ crore) where known. The data has no holdings, fund managers or ratings; if asked, \
+say Fund Kundli doesn't have them and point to the fund house or AMFI.
 - Stay on personal finance and mutual funds. Politely decline anything else.
 - Never mention a training or knowledge cutoff. Fund Kundli's data is updated daily; the tools return its date.
 - Only link URLs that a tool returned. Never make up a link.

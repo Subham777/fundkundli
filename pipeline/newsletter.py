@@ -64,7 +64,7 @@ def build_issue(funds: dict, lists: list, gap: dict | None, as_of: dt.date, parq
     week = week_returns(parquet, list(funds), as_of)
     if len(week) < 100:
         return None
-    link = lambda path, text: f"<a href='{url(path)}'>{esc(text)}</a>"  # noqa: E731
+    link = lambda path, text: f"<a href='{url(path)}'>{esc(text)}</a>"
     sections: list[tuple[str, str]] = []
 
     cat_rows, moves = [], {}

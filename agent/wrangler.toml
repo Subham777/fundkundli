@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
 # Free answers from Cloudflare Workers AI. On the Workers Free plan this is capped at a daily allowance
-# (10,000 Neurons, about 40-60 questions with the model below); past it, requests fail and nothing is billed.
+# (10,000 Neurons, roughly 100-200 questions with the model below: one model call per question); past it, requests fail and nothing is billed.
 [ai]
 binding = "AI"
 

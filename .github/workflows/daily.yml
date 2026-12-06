@@ -81,7 +81,16 @@ jobs:
         run: |
           gh release view nav-history >/dev/null 2>&1 || \
             gh release create nav-history --title "NAV history" --notes "Cleaned NAV history used by the daily build. Updated automatically." --latest=false
-          gh release upload nav-history data/nav.parquet data/quality-history.jsonl --clobber
+          # Never overwrite the saved history with one that lost rows ("No fund lost history" failed): keep last
+          # night's file and upload tonight's beside it for a look.
+          shrunk=$(python -c "import json; print((json.load(open('dist/data/quality.json')).get('loaded') or {}).get('shrunk', 0))")
+          if [ "$shrunk" -gt 0 ]; then
+            echo "::error::$shrunk funds lost stored history: kept the saved nav.parquet, uploaded tonight's as nav-rejected.parquet"
+            cp data/nav.parquet data/nav-rejected.parquet
+            gh release upload nav-history data/nav-rejected.parquet data/quality-history.jsonl --clobber
+          else
+            gh release upload nav-history data/nav.parquet data/quality-history.jsonl --clobber
+          fi
 
       - uses: actions/upload-pages-artifact@v3
         with:

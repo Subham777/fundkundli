@@ -29,6 +29,8 @@ test("search, get_fund, top_funds, sip_calculator", { skip }, async () => {
   assert.ok(g.twin && g.twin.plan === "Regular");
   assert.ok(g.rankInCategory["5y"].rank >= 1);
   assert.match(g.url, /\/fund\/.+\/$/);
+  assert.ok(g.expenseRatio > 0 && g.expenseRatio < 0.03, "expense ratio is a decimal a year");
+  assert.ok(g.aumCrore > 100, "fund size in crore");
 
   const cats = await runTool(data, "top_funds", {});
   assert.ok(cats.categories.length > 20);

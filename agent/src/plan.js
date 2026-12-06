@@ -118,7 +118,9 @@ export async function gather(data, history, context) {
     const r = g.rankInCategory, rk = (p) => (r[p] ? ` (rank ${r[p].rank} of ${r[p].of} in category)` : "");
     lines.push(`FUND: ${g.name} | ${g.category}, ${g.plan ?? "no plan"} plan | NAV ₹${g.nav} on ${g.navDate} | ` +
       `returns a year: 1y ${pct(g.returns["1y"])}${rk("1y")}, 3y ${pct(g.returns["3y"])}${rk("3y")}, ` +
-      `5y ${pct(g.returns["5y"])}${rk("5y")}, 10y ${pct(g.returns["10y"])}${rk("10y")} | history since ${g.historyStarts} | Page: ${g.url}`);
+      `5y ${pct(g.returns["5y"])}${rk("5y")}, 10y ${pct(g.returns["10y"])}${rk("10y")} | history since ${g.historyStarts}` +
+      (g.expenseRatio != null ? ` | expense ratio ${(g.expenseRatio * 100).toFixed(2)}% a year` : "") +
+      (g.aumCrore != null ? ` | fund size ${inr(g.aumCrore)} crore` : "") + ` | Page: ${g.url}`);
     if (g.twin) {
       lines.push(`  ${g.twin.plan} plan of the same scheme: 1y ${pct(g.twin.r1)}, 3y ${pct(g.twin.r3)}, 5y ${pct(g.twin.r5)}, ` +
         `10y ${pct(g.twin.r10)}. Page: ${g.twin.url}`);
