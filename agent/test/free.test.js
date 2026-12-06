@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { QuotaError, answerFree } from "../src/free.js";
-import { checkFigures, findFunds, gather, rankRequest, sipRequest } from "../src/plan.js";
+import { checkFigures, dropGreeting, findFunds, gather, rankRequest, sipRequest } from "../src/plan.js";
 import { FundData } from "../src/tools.js";
 
 const DIST = new URL("../../dist/", import.meta.url);
@@ -81,6 +81,7 @@ test("a correct reply goes through; the model sees DATA in the last user message
   const ai = fakeAI([`Pranaam! Over 5 years it returned ${r5} a year.`]);
   const reply = await answerFree(ai, "m", user("parag parikh flexi cap 5 year return"), data, null);
   assert.match(reply, new RegExp(r5.replace(".", "\\.")));
+  assert.match(reply, /^Over 5 years/, "the repeated greeting is removed");
   assert.equal(ai.calls.length, 1);
   assert.match(ai.calls[0].messages.at(-1).content, /DATA \(the only source/);
   assert.equal(ai.calls[0].tools, undefined);
@@ -103,4 +104,13 @@ test("concept questions pass; fund figures with no data are refused", { skip }, 
 test("daily allowance used up -> QuotaError", { skip }, async () => {
   const ai = { run: async () => { throw new Error("4006: you have used up your daily free allocation of 10,000 neurons"); } };
   await assert.rejects(answerFree(ai, "m", user("hi"), data, null), QuotaError);
+});
+
+test("dropGreeting removes only an opening greeting", () => {
+  assert.equal(dropGreeting("Pranaam, the expense ratio is 0.68%."), "The expense ratio is 0.68%.");
+  assert.equal(dropGreeting("🙏 Pranaam! Here it is."), "Here it is.");
+  assert.equal(dropGreeting("Pranaam ji — SIP means monthly investing."), "SIP means monthly investing.");
+  assert.equal(dropGreeting("Namaste, dear seeker. XIRR is..."), "XIRR is...");
+  assert.equal(dropGreeting("A SIP is a monthly investment. Pranaam."), "A SIP is a monthly investment. Pranaam.");
+  assert.equal(dropGreeting("Pranaam"), "Pranaam");
 });

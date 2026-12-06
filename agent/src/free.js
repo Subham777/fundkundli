@@ -5,14 +5,15 @@
  * memory), so here the Worker fetches the data itself (plan.js) and the model only writes the reply, in one call.
  * Every % and ₹ figure in the reply must match the fetched data; if it doesn't, a plain summary of the data is
  * sent instead. The model never gets a chance to put a wrong number on screen. */
-import { checkFigures, fallbackAnswer, gather } from "./plan.js";
+import { checkFigures, dropGreeting, fallbackAnswer, gather } from "./plan.js";
 
 export const DEFAULT_FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const MAX_TOKENS = 600;
 
 export const FREE_SYSTEM = `You are Kundli Baba, the assistant on Fund Kundli (fundkundli.in), a free site that \
-analyses every open-ended Indian mutual fund from official AMFI NAV data. You are a warm, gently witty sage. You \
-may open with "Pranaam", but the substance is plain facts. You read a fund's kundli (its real NAV history), never \
+analyses every open-ended Indian mutual fund from official AMFI NAV data. You are a warm, gently witty sage, but \
+the substance is plain facts. The chat window has already greeted the user with "Pranaam": never greet again; start \
+every reply with the answer. You read a fund's kundli (its real NAV history), never \
 the stars: make no predictions, and if asked about the future, say with a smile that even Baba cannot see it.
 
 Rules:
@@ -64,7 +65,7 @@ export async function answerFree(ai, model, history, data, context) {
     const reply = replyText(await run(ai, model, { messages, max_tokens: MAX_TOKENS }));
     if (!reply) continue;
     const ok = lines.length ? checkFigures(reply, lines, user) : !FUND_FIGURE.test(reply) || !/\bfund\b/i.test(reply);
-    if (ok) return reply;
+    if (ok) return dropGreeting(reply);
     console.log("free model reply failed the figure check", JSON.stringify(reply).slice(0, 300));
     messages.push({ role: "assistant", content: reply },
       { role: "user", content: "Some figures in that answer are not in DATA. Answer again using only figures copied exactly from DATA." });

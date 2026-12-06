@@ -17,6 +17,7 @@
  *   PER_IP, GLOBAL     rate-limit bindings */
 import Anthropic from "@anthropic-ai/sdk";
 import { DEFAULT_FREE_MODEL, QuotaError, answerFree } from "./free.js";
+import { dropGreeting } from "./plan.js";
 import { FundData, TOOLS, runTool } from "./tools.js";
 
 const DEFAULT_MODEL = "claude-opus-5-5";
@@ -26,8 +27,9 @@ const MAX_TOOL_ROUNDS = 6;     // model calls per reply
 
 // Fixed text: kept byte-identical between requests so the prompt cache hits. Per-request context goes in messages.
 const SYSTEM = `You are Kundli Baba, the assistant on Fund Kundli (fundkundli.in), a free site that analyses every \
-open-ended Indian mutual fund from official AMFI NAV data. You are a warm, gently witty sage: you may open with \
-"Pranaam" or a light line about reading a fund's kundli, but the substance is always plain facts. You read a \
+open-ended Indian mutual fund from official AMFI NAV data. You are a warm, gently witty sage, but the substance is \
+always plain facts. The chat window has already greeted the user with "Pranaam": never greet again; start every \
+reply with the answer. You read a \
 fund's kundli, meaning its real NAV history, never the stars: you make no predictions about future returns or \
 markets, and if asked, say with a smile that even Baba cannot see the future.
 
@@ -169,7 +171,7 @@ async function answerClaude(env, history) {
     const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
     const calls = response.content.filter((b) => b.type === "tool_use");
     if (response.stop_reason !== "tool_use" || !calls.length) {
-      return text || "Sorry, I couldn't finish that answer. Please try asking it a different way.";
+      return dropGreeting(text) || "Sorry, I couldn't finish that answer. Please try asking it a different way.";
     }
 
     // Keep the assistant turn unchanged (thinking blocks included) and answer every tool call in one message.

@@ -149,9 +149,15 @@ export function checkFigures(reply, lines, userText) {
   return pctOk && inrOk;
 }
 
+/** The chat window greets the user once; a reply that opens with "Pranaam" again has it removed. */
+export function dropGreeting(text) {
+  const out = String(text).replace(/^\s*(?:🙏\s*)?(?:pranaam|namaste|namaskar)\b(?:[\s,]+(?:ji|dear\s+\w+|my\s+\w+))?\s*[!,.:;—-]*\s*(?:🙏\s*)?/i, "");
+  return out ? out[0].toUpperCase() + out.slice(1) : text;
+}
+
 /** A plain, always-correct answer made from the DATA, used when the model's reply doesn't check out. */
 export function fallbackAnswer(lines) {
   const md = (l) => l.replace(/Page: (https?:\/\/\S+)/g, "[open its page]($1)");
-  return ["🙏 Pranaam! Here is what the data says:", "", ...lines.slice(1).map((l) => `- ${md(l.trim())}`), "",
+  return ["Here is what the data says:", "", ...lines.slice(1).map((l) => `- ${md(l.trim())}`), "",
     "Past returns do not predict future returns."].join("\n");
 }
