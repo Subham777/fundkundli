@@ -17,7 +17,7 @@
  *   PER_IP, GLOBAL     rate-limit bindings */
 import Anthropic from "@anthropic-ai/sdk";
 import { DEFAULT_FREE_MODEL, QuotaError, answerFree } from "./free.js";
-import { dropGreeting } from "./plan.js";
+import { tidyReply } from "./plan.js";
 import { FundData, TOOLS, runTool } from "./tools.js";
 
 const DEFAULT_MODEL = "claude-opus-5-5";
@@ -39,7 +39,8 @@ What you do:
 from memory. Say the data date when you give numbers.
 - Explain concepts plainly: CAGR vs XIRR, SIP vs lump sum, direct vs regular plans and the commission gap, \
 categories, index funds, expense ratios, risk, taxation basics.
-- When you mention a fund, link its Fund Kundli page using the url from the tool result, as a markdown link.
+- When you mention a fund, link its Fund Kundli page using the url from the tool result, as a markdown link \
+with a few words as its text (for example [SBI Small Cap page](url)), never the bare address.
 
 Limits you must keep:
 - You are not a SEBI-registered investment adviser. Do not tell anyone to buy, sell, switch or hold a particular \
@@ -171,7 +172,7 @@ async function answerClaude(env, history) {
     const text = response.content.filter((b) => b.type === "text").map((b) => b.text).join("").trim();
     const calls = response.content.filter((b) => b.type === "tool_use");
     if (response.stop_reason !== "tool_use" || !calls.length) {
-      return dropGreeting(text) || "Sorry, I couldn't finish that answer. Please try asking it a different way.";
+      return tidyReply(text) || "Sorry, I couldn't finish that answer. Please try asking it a different way.";
     }
 
     // Keep the assistant turn unchanged (thinking blocks included) and answer every tool call in one message.

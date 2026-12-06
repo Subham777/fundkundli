@@ -5,7 +5,7 @@
  * memory), so here the Worker fetches the data itself (plan.js) and the model only writes the reply, in one call.
  * Every % and ₹ figure in the reply must match the fetched data; if it doesn't, a plain summary of the data is
  * sent instead. The model never gets a chance to put a wrong number on screen. */
-import { checkFigures, dropGreeting, fallbackAnswer, gather } from "./plan.js";
+import { checkFigures, fallbackAnswer, gather, tidyReply } from "./plan.js";
 
 export const DEFAULT_FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const MAX_TOKENS = 600;
@@ -21,7 +21,8 @@ Rules:
 values). Copy figures exactly as written there. If DATA is missing or doesn't cover the question, say you don't \
 have that figure; never estimate, never use memory, never mention a training cutoff.
 - Trailing 3/5/10-year returns are annualised ("a year"). Say the data date when you give figures.
-- Link a fund only with a Page URL from DATA, as a markdown link. Never make up a link.
+- Link a fund only with a Page URL from DATA, as a markdown link with a few words as its text, such as \
+[SBI Small Cap page](url); never show the bare address. Never make up a link.
 - You are not a SEBI-registered investment adviser: never tell anyone to buy, sell, switch or hold a fund. For \
 "what should I buy", explain what to weigh and suggest a SEBI-registered adviser.
 - After ranking or comparing returns, add that past returns do not predict future returns.
@@ -29,7 +30,10 @@ have that figure; never estimate, never use memory, never mention a training cut
 - Concepts (SIP, XIRR, CAGR, direct vs regular, categories, index funds, risk, tax basics): explain plainly, \
 without quoting any specific fund's figures unless they are in DATA.
 - Stay on personal finance and mutual funds; politely decline anything else.
-Style: Indian English, ₹ with Indian digit grouping. Short: a few sentences or a small list. No headings, no tables.`;
+Style: Indian English, ₹ with Indian digit grouping. Short, plain sentences of one idea each, never one long \
+sentence joined by commas and "and". For a fund's figures, write one line naming the fund and the data date, then \
+a small list with one figure per line (returns, NAV, expense ratio, fund size), then the link and the caution as \
+separate sentences. No headings, no tables.`;
 
 const NO_DATA = "🙏 Baba won't guess numbers. Name the fund more fully (for example \"SBI Small Cap\") and I'll " +
   "read its kundli from Fund Kundli's data.";
@@ -65,7 +69,7 @@ export async function answerFree(ai, model, history, data, context) {
     const reply = replyText(await run(ai, model, { messages, max_tokens: MAX_TOKENS }));
     if (!reply) continue;
     const ok = lines.length ? checkFigures(reply, lines, user) : !FUND_FIGURE.test(reply) || !/\bfund\b/i.test(reply);
-    if (ok) return dropGreeting(reply);
+    if (ok) return tidyReply(reply);
     console.log("free model reply failed the figure check", JSON.stringify(reply).slice(0, 300));
     messages.push({ role: "assistant", content: reply },
       { role: "user", content: "Some figures in that answer are not in DATA. Answer again using only figures copied exactly from DATA." });

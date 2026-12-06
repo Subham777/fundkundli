@@ -155,6 +155,18 @@ export function dropGreeting(text) {
   return out ? out[0].toUpperCase() + out.slice(1) : text;
 }
 
+const pageName = (url) => (/\/category\//.test(url) ? "category page" : /\/fund\//.test(url) ? "fund page" : "page");
+
+/** Links read as words, never as a raw web address: [https://…](https://…) and bare URLs become [fund page](…). */
+export function tidyLinks(text) {
+  return String(text)
+    .replace(/\[\s*<?https?:\/\/[^\]]*\]\((https?:\/\/[^\s)]+)\)/g, (m, url) => `[${pageName(url)}](${url})`)
+    .replace(/(^|[^(\[\w/])<?(https?:\/\/[^\s)\]<>]*[^\s)\]<>.,;:!?'"])>?/g, (m, pre, url) => `${pre}[${pageName(url)}](${url})`);
+}
+
+/** Everything a reply goes through before it is shown. */
+export const tidyReply = (text) => tidyLinks(dropGreeting(text));
+
 /** A plain, always-correct answer made from the DATA, used when the model's reply doesn't check out. */
 export function fallbackAnswer(lines) {
   const md = (l) => l.replace(/Page: (https?:\/\/\S+)/g, "[open its page]($1)");

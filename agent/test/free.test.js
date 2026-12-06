@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { QuotaError, answerFree } from "../src/free.js";
-import { checkFigures, dropGreeting, findFunds, gather, rankRequest, sipRequest } from "../src/plan.js";
+import { checkFigures, dropGreeting, findFunds, gather, rankRequest, sipRequest, tidyLinks, tidyReply } from "../src/plan.js";
 import { FundData } from "../src/tools.js";
 
 const DIST = new URL("../../dist/", import.meta.url);
@@ -113,4 +113,17 @@ test("dropGreeting removes only an opening greeting", () => {
   assert.equal(dropGreeting("Namaste, dear seeker. XIRR is..."), "XIRR is...");
   assert.equal(dropGreeting("A SIP is a monthly investment. Pranaam."), "A SIP is a monthly investment. Pranaam.");
   assert.equal(dropGreeting("Pranaam"), "Pranaam");
+});
+
+test("tidyLinks: links read as words, never a raw address", () => {
+  const u = "https://fundkundli.in/fund/sbi-small-cap-fund-direct-growth-125497/";
+  assert.equal(tidyLinks(`Details at [${u}](${u}).`), `Details at [fund page](${u}).`);
+  assert.equal(tidyLinks(`Details at ${u}.`), `Details at [fund page](${u}).`);
+  assert.equal(tidyLinks(`See <${u}>`), `See [fund page](${u})`);
+  assert.equal(tidyLinks("Ranking: https://fundkundli.in/category/equity-small-cap/"),
+    "Ranking: [category page](https://fundkundli.in/category/equity-small-cap/)");
+  const good = `See the [SBI Small Cap page](${u}).`;
+  assert.equal(tidyLinks(good), good);   // a worded link is left alone
+  assert.equal(tidyLinks("No links here, 12.9% a year."), "No links here, 12.9% a year.");
+  assert.equal(tidyReply(`Pranaam! It is at ${u}`), `It is at [fund page](${u})`);
 });
