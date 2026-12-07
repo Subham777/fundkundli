@@ -11,9 +11,9 @@ them in SQL and builds the analytical tables.
 | intermediate | `int_nav_clean`: spikes dropped, splits and consolidations back-adjusted | table |
 | marts | `dim_fund`, `fct_fund_returns`, `mart_category_stats`, `mart_direct_vs_regular` | tables |
 
-Tests: keys (unique, not null), relationships, accepted values, one NAV per fund per day, positive NAVs, and
-`assert_returns_reconcile_with_python`, which fails if dbt's trailing returns and the Python pipeline's differ for
-any fund.
+Tests (27): keys (unique, not null), relationships and accepted values, plus four SQL tests in `tests/`: one NAV
+per fund per day, positive NAVs, every fund has returns, and `assert_returns_reconcile_with_python`, which fails if
+dbt's trailing returns and the Python pipeline's differ by more than 1e-7 for any fund.
 
 Published nightly: docs and lineage at `/dbt/`, marts as Parquet under `/data/marts/`, test results on
 `/data-quality/`.

@@ -6,7 +6,7 @@ A Cloudflare Worker that answers questions about Indian mutual funds from the si
 | Tool | What it does |
 |---|---|
 | `search_funds` | Find schemes by name, fund house or category |
-| `get_fund` | One scheme's returns, rank in its category, NAV and Direct/Regular twin |
+| `get_fund` | One scheme's returns, rank in its category, NAV, expense ratio, fund size and Direct/Regular twin |
 | `top_funds` | Rank a category by 1-, 3-, 5- or 10-year return, or list all categories |
 | `sip_calculator` | Replay a monthly SIP or lump sum on real NAVs, with the same maths as the site |
 
@@ -16,7 +16,11 @@ A Cloudflare Worker that answers questions about Indian mutual funds from the si
 free path the Worker does the lookup itself (`src/plan.js`): it spots fund names, SIP requests and category
 rankings in the question, runs the tools, and hands the results to the model as a DATA block. The model makes one
 call and only writes the reply. Every % and ₹ figure in it is then checked against the DATA; a reply that fails is
-retried once, then replaced by a plain summary of the data. A wrong number never reaches the screen.
+retried once, then replaced by a plain summary of the data. A wrong number never reaches the screen. A format
+note placed after the DATA asks for one figure per line; small models follow it far better than the system prompt.
+
+Every reply, on either path, is tidied before it is shown (`tidyReply` in `src/plan.js`): the chat window greets
+once, so a repeated opening "Pranaam" is dropped, and a link shown as a raw address becomes "fund page".
 
 **Claude path.** Claude calls the four tools itself, so it handles open-ended and multi-step questions.
 

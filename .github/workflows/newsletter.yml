@@ -5,6 +5,9 @@ name: Weekly newsletter
 on:
   schedule:
     - cron: "30 3 * * 6"   # Saturday 09:00 IST, after Friday's NAVs are in
+    # A second try: GitHub has been starting the nightly build hours late. The first run refuses an issue without
+    # Friday's NAVs; this one sends it if the first didn't (a week is never sent twice).
+    - cron: "30 6 * * 6"   # Saturday 12:00 IST
   workflow_dispatch:
     inputs:
       test_to:

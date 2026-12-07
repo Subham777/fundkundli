@@ -3,7 +3,9 @@ name: Daily update
 # AMFI publishes the day's NAVs by about 11 pm IST. Run after midnight IST, then deploy to GitHub Pages.
 on:
   schedule:
-    - cron: "30 19 * * *"   # 01:00 IST
+    # 00:47 IST. Off the hour on purpose: GitHub delays scheduled runs most at :00 and :30, and has been starting
+    # this one 5-6 hours late. The newsletter checks that Friday's NAVs are in before it sends.
+    - cron: "17 19 * * *"
   workflow_dispatch:
   push:
     branches: [main]

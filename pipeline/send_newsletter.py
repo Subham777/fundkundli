@@ -1,7 +1,9 @@
 """Send the latest weekly issue to the Brevo list. Run by .github/workflows/newsletter.yml.
 
 The issue is whatever the last nightly build published (newsletter/latest/ on the site), so the email carries the
-latest NAVs. Safety checks: refuses data older than MAX_AGE_DAYS, and never sends the same week's campaign twice.
+latest NAVs. Safety checks: refuses data older than MAX_AGE_DAYS, refuses an issue that doesn't yet include the
+latest Friday's NAVs (the nightly build can start hours late; the workflow tries again later), and never sends the
+same week's campaign twice.
 
 Environment: BREVO_API_KEY (secret), BREVO_LIST_ID, NEWSLETTER_SENDER_EMAIL (a sender verified in Brevo),
 NEWSLETTER_SENDER_NAME (optional), NEWSLETTER_REPLY_TO (optional; default REPLY_TO).
@@ -21,6 +23,11 @@ import urllib.request
 API = "https://api.brevo.com/v3"
 MAX_AGE_DAYS = 4
 REPLY_TO = "fundkundli@gmail.com"   # the sender's domain has no mailbox, so replies go here
+
+
+def last_friday(today: dt.date) -> dt.date:
+    """The latest Friday on or before today: the week a Saturday issue reports on ends there."""
+    return today - dt.timedelta(days=(today.weekday() - 4) % 7)
 
 
 def fetch(url: str) -> bytes:
@@ -59,6 +66,10 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit("the email has no unsubscribe link; not sending")
     if age > MAX_AGE_DAYS:
         sys.exit(f"the latest issue is {age} days old: has the nightly build stopped? Not sending stale data.")
+    friday = last_friday(dt.date.today())
+    if as_of < friday and not args.test_to:
+        sys.exit(f"the latest issue has NAVs to {as_of}, before Friday {friday}: tonight's build hasn't finished. "
+                 "Not sending a week without its Friday; the later scheduled run will try again.")
     if args.dry_run:
         print(f"dry run: {len(html):,} bytes of HTML; nothing sent")
         return

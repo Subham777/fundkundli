@@ -87,7 +87,7 @@ For a quick look, fetch a shorter history (`--since 2024-01-01`); long-period re
 1. Push to GitHub.
 2. **Settings → Pages → Source: GitHub Actions.**
 3. Run the **Daily update** workflow once (Actions tab → Run workflow). The first run backfills
-   history (~1.5 h); later runs take a few minutes. It then runs every night at 01:00 IST.
+   history (~1.5 h); later runs take a few minutes. It then runs every night at about 00:45 IST (GitHub can start scheduled runs late).
 
 The site is served at `https://<user>.github.io/<repo>/` until you add a domain.
 
