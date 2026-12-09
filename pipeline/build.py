@@ -1218,7 +1218,7 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
             "nippon india small cap fund - direct growth")]
         popular_html = "".join(f"<a class='pill' href='{self.url(f'fund/{f.slug}/')}'>{esc(f.s.name)}</a>"
                                for f in popular if f)
-        hero_card = self.hero_card(hero) if hero else ""
+        hero_card = self.hero_3d(hero) if hero else ""
 
         # ---- this week, by category (from the newsletter's numbers)
         pulse = ""
@@ -1397,6 +1397,7 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
 {pulse}
 <section class="stats-row stats-wide">{stats_html}</section>
 {tools}
+{self.skyline(categories)}
 {gap_html}
 {leaders_html}
 {vs_html}
@@ -1423,6 +1424,74 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
 
     def fy_short(self) -> str:
         return f"FY {fy_label(self.as_of)}"
+
+    def hero_3d(self, hero: dict) -> str:
+        """The hero card set in 3D: tilted toward the search, a kundli chart glowing behind it, two figures floating
+        in front. app.js turns it with the pointer; without JavaScript or with reduced motion it rests at its angle."""
+        months = round(hero["invested"] / SIP_MONTHLY)
+        return f"""
+ <div class="hero-3d js-tilt3d">
+  <div class="h3d">
+   <div class="h3d-back" aria-hidden="true"></div>
+   {self.hero_card(hero)}
+   <div class="h3d-chip h3d-chip-a" aria-hidden="true"><small>XIRR</small><b class="mono up">{pct(hero['xirr'])}</b></div>
+   <div class="h3d-chip h3d-chip-b" aria-hidden="true"><small>{months} monthly SIPs</small><b class="mono">{hero['value'] / hero['invested']:.1f}x</b></div>
+  </div>
+ </div>"""
+
+    def skyline(self, categories: dict[str, list[Fund]]) -> str:
+        """Equity categories as 3D columns on a tilted floor: each column's height is the median 5-year return of the
+        category's direct plans (from zero, so heights compare honestly). Drag turns it; each column links to its category."""
+        cols = []
+        for slug, members in categories.items():
+            first = members[0].s
+            if first.asset_class != "Equity" or first.category == "Sectoral/Thematic":
+                continue
+            pool = [f for f in members if f.s.plan == "Direct" and f.returns.get(5) is not None]
+            if len(pool) < 10:      # too few funds for a median to say much
+                continue
+            best = max(pool, key=lambda f: f.returns[5])
+            cols.append((statistics.median(f.returns[5] for f in pool), first.category, slug, len(pool), best))
+        if len(cols) < 3:
+            return ""
+        cols.sort(key=lambda c: c[0])
+        short = lambda name: name.replace(" (Tax Saver)", "").removesuffix(" Fund")
+        step, size = 84, 58
+        width = step * len(cols) + 40
+        items, rows = [], []
+        for i, (med, name, slug, n, best) in enumerate(cols):
+            x = 20 + i * step + (step - size) // 2
+            label = f"{name}: median {pct(med)} a year over 5 years, {n} direct plans"
+            items.append(
+                f"<a class='sky-col' href='{self.url(f'category/{slug}/')}' style='--x:{x}px;--h:{max(med, 0) * 1000:.0f}px;--d:{i * 70}ms' "
+                f"aria-label='{esc(label)}' data-name='{esc(name)}' data-med='{pct(med)}' data-n='{n}' "
+                f"data-best='{esc(best.s.name)}' data-best-url='{self.url(f'fund/{best.slug}/')}' data-best-r='{pct(best.returns[5])}'>"
+                f"<span class='ff'><b>{pct(med)}</b></span><span class='fl'></span><span class='fr'></span></a>"
+                f"<span class='sky-lab' style='--x:{x}px' aria-hidden='true'>{esc(short(name))}</span>")
+            rows.append(f"<tr><td><a href='{self.url(f'category/{slug}/')}'>{esc(name)}</a></td><td class='num'>{pct(med)}</td>"
+                        f"<td class='num'>{n}</td><td><a href='{self.url(f'fund/{best.slug}/')}'>{esc(best.s.name)}</a> "
+                        f"<span class='mono'>{pct(best.returns[5])}</span></td></tr>")
+        med, name, slug, n, best = cols[-1]
+        return f"""
+<section class="sky">
+  <div class="section-head"><h2>Equity categories, in 3D</h2><span class="muted small">Drag or swipe to turn it</span></div>
+  <p class="muted">Each column is the median 5-year return of a category's direct plans, worked out from every NAV.
+  Point at one for its best fund; open it for the full list.</p>
+  <div class="sky-wrap">
+    <div class="sky-stage js-sky"><div class="sky-fit"><div class="sky-plane" style="--w:{width}px">{''.join(items)}</div></div></div>
+    <div class="sky-read" aria-live="polite">
+      <div class="eyebrow">Median return, 5 years</div>
+      <div class="sky-name" data-k="name">{esc(name)}</div>
+      <div class="sky-big"><b class="mono grad" data-k="med">{pct(med)}</b> a year</div>
+      <p class="muted small">Across <span data-k="n">{n}</span> direct plans. Best:
+      <a data-k="best" href="{self.url(f'fund/{best.slug}/')}">{esc(best.s.name)}</a> at <span class="mono" data-k="best-r">{pct(best.returns[5])}</span> a year.</p>
+      <a class="link-arrow" data-k="cat" href="{self.url(f'category/{slug}/')}">Open the category</a>
+    </div>
+  </div>
+  <details class="sky-table"><summary>Show as a table</summary>
+    <div class="table-responsive"><table class="table"><thead><tr><th>Category</th><th class="num">Median 5Y</th><th class="num">Direct plans</th><th>Best over 5 years</th></tr></thead>
+    <tbody>{''.join(reversed(rows))}</tbody></table></div></details>
+</section>"""
 
     def hero_card(self, hero: dict) -> str:
         """A real result as the hero's picture: ₹10,000 a month in a well-known fund for 10 years, drawn as an SVG."""

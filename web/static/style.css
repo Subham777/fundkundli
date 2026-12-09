@@ -753,6 +753,78 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
 @media (prefers-reduced-motion: reduce) { .hero-split::after { animation: none; opacity: .7; } }
 html, body { overflow-x: clip; }   /* the hero's chart may reach past the page edge */
 
+/* ---------------------------------------------------------- home in 3D
+   Plain CSS 3D, no library. The hero card rests tilted toward the search with a kundli chart glowing behind it;
+   app.js turns it with the pointer. Without JavaScript, or with reduced motion, everything rests at its angle. */
+.hero-3d { perspective: 1200px; min-width: 0; }
+.h3d { --ry: -13deg; --rx: 7deg; position: relative; transform-style: preserve-3d;
+  transform: rotateY(var(--ry)) rotateX(var(--rx)); transition: transform .7s cubic-bezier(.2, .8, .2, 1); }
+.h3d.live { transition: transform .12s linear; }
+.h3d .hero-card { transform: translateZ(0); background-color: rgb(8 11 19 / .78); backdrop-filter: blur(6px); }
+.h3d .hero-card:hover { transform: translateZ(22px); }
+.h3d-back { position: absolute; inset: -16% -2%;
+  transform: translateZ(-110px); background: var(--grad); opacity: .38; pointer-events: none;
+  -webkit-mask: var(--kundli-lines) center / 100% 100% no-repeat; mask: var(--kundli-lines) center / 100% 100% no-repeat; }
+.h3d-chip { position: absolute; display: flex; flex-direction: column; gap: 1px; padding: 10px 16px; border-radius: 16px;
+  background: rgb(12 16 27 / .88); border: 1px solid var(--line-2); backdrop-filter: blur(10px); pointer-events: none;
+  box-shadow: 0 24px 50px -18px rgb(0 0 0 / .8), 0 0 0 1px rgb(34 211 238 / .08); }
+.h3d-chip small { font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
+.h3d-chip b { font-size: 1.35rem; letter-spacing: -.02em; }
+.h3d-chip-a { left: -34px; top: -26px; transform: translateZ(80px); }
+.h3d-chip-b { right: -22px; bottom: -52px; transform: translateZ(120px); }
+.motion .h3d-chip { animation: chip-float 6s ease-in-out infinite alternate; }
+.motion .h3d-chip-b { animation-duration: 7.5s; animation-delay: -2s; }
+@keyframes chip-float { from { translate: 0 -5px; } to { translate: 0 7px; } }
+@media (max-width: 991.98px) { .h3d { --ry: -7deg; --rx: 6deg; } .hero-3d { padding: 18px 8px 26px; } }
+@media (max-width: 575.98px) { .h3d-chip-a { left: -4px; top: -22px; } .h3d-chip-b { right: -2px; bottom: -46px; }
+  .h3d-chip { padding: 7px 12px; } .h3d-chip b { font-size: 1.1rem; } }
+
+/* Equity categories as columns on a tilted floor. Heights start at zero, so they compare honestly. */
+@property --hh { syntax: "<length>"; inherits: true; initial-value: 0px; }
+.sky-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 24px; align-items: center; margin-top: 10px; }
+@media (max-width: 991.98px) { .sky-wrap { grid-template-columns: minmax(0, 1fr); gap: 6px; } }
+.sky-stage { position: relative; height: 430px; perspective: 1500px; perspective-origin: 50% 10%; cursor: grab;
+  touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.sky-stage.dragging { cursor: grabbing; }
+.sky-fit { position: absolute; left: 50%; top: 60%; transform: scale(var(--s, 1)); transform-style: preserve-3d; }
+.sky-plane { --rx: 58deg; --rz: -18deg; position: absolute; left: calc(var(--w) / -2); top: -110px; width: var(--w); height: 220px;
+  transform-style: preserve-3d; transform: rotateX(var(--rx)) rotateZ(var(--rz)); border-radius: 24px;
+  background: linear-gradient(145deg, #131b2d, #090d17); border: 1px solid var(--line-2);
+  box-shadow: 0 70px 90px -40px rgb(34 211 238 / .3); }
+.sky-plane::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background-image: linear-gradient(rgb(255 255 255 / .045) 1px, transparent 1px), linear-gradient(90deg, rgb(255 255 255 / .045) 1px, transparent 1px);
+  background-size: 28px 28px; }
+.sky-col { --hh: var(--h); position: absolute; left: var(--x); top: 50px; width: 58px; height: 58px; border-radius: 5px;
+  transform-style: preserve-3d; transform: translateZ(var(--hh)); background: linear-gradient(135deg, #a5f3fc, #22d3ee);
+  transition: --hh 1.1s cubic-bezier(.2, .8, .2, 1) var(--d, 0ms), background .25s, box-shadow .25s; outline: none; }
+.motion .sky:not(.grown) .sky-col { --hh: 0px; }
+.sky-col > span { position: absolute; display: block; transition: background .25s; }
+.sky-col .ff { left: 0; top: 100%; width: 100%; height: var(--hh); transform-origin: top; transform: rotateX(-90deg);
+  background: linear-gradient(#0e7490, #0a3542); text-align: center; padding-top: 8px; border-radius: 0 0 3px 3px; overflow: hidden; }
+.sky-col .ff b { font-family: var(--mono); font-size: 13px; color: #ecfeff; letter-spacing: -.02em; }
+.sky-col .fl, .sky-col .fr { top: 0; width: var(--hh); height: 100%; background: linear-gradient(90deg, #0b5566, #082a35); }
+.sky-col .fl { right: 100%; transform-origin: right; transform: rotateY(-90deg); }
+.sky-col .fr { left: 100%; transform-origin: left; transform: rotateY(90deg); background: linear-gradient(-90deg, #0b5566, #082a35); }
+.sky-col.on { background: linear-gradient(135deg, #e9d5ff, #a78bfa); box-shadow: 0 0 40px rgb(167 139 250 / .7); }
+.sky-col.on .ff { background: linear-gradient(#7c3aed, #3b1d7a); }
+.sky-col.on .fl, .sky-col.on .fr { background: #4c1d95; }
+.sky-col:focus-visible { box-shadow: 0 0 0 3px #fff, 0 0 40px rgb(167 139 250 / .7); }
+.sky-lab { position: absolute; left: calc(var(--x) - 13px); top: 124px; width: 84px; text-align: center; font-size: 13px;
+  line-height: 1.2; font-weight: 600; color: var(--muted); transform: translateZ(1px); pointer-events: none; }
+@media (max-width: 767.98px) { .sky-lab { font-size: 17px; top: 120px; } .sky-col .ff b { font-size: 16px; } }
+.sky-read { padding: 22px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface); min-width: 0; }
+.sky-name { font-size: 1.2rem; font-weight: 700; margin: 6px 0 2px; }
+.sky-big { color: var(--muted); margin-bottom: 8px; }
+.sky-big b { font-size: 2.4rem; font-weight: 750; letter-spacing: -.03em; margin-right: 4px; }
+.sky-read p { margin: 0 0 10px; }
+.sky-table { margin-top: 14px; }
+.sky-table summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+.sky-table table { margin-top: 10px; font-size: .9rem; }
+.sky-table .num { text-align: right; font-family: var(--mono); }
+
+/* Cards that lean toward the pointer (set by app.js on pointer devices) */
+.tilt { transform-style: preserve-3d; will-change: transform; }
+
 
 /* Contact */
 .contact-card { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; max-width: 520px; padding: 24px 26px;

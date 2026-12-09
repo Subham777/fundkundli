@@ -958,11 +958,123 @@
     }, { passive: true });
   }
 
+  // ------------------------------------------------------------------ home in 3D
+  // The hero card leans toward the pointer. Pointer devices only; reduced motion keeps its resting angle.
+  function initTilt3d(box) {
+    const model = box.querySelector(".h3d");
+    if (REDUCE || !model || !matchMedia("(hover: hover)").matches) return;
+    const hero = box.closest(".hero") || box;
+    let raf = 0, last = null;
+    hero.addEventListener("pointermove", (e) => {
+      last = e;
+      raf ||= requestAnimationFrame(() => {
+        raf = 0;
+        const r = box.getBoundingClientRect();
+        const nx = Math.max(-1, Math.min(1, (last.clientX - r.left - r.width / 2) / (r.width / 1.2)));
+        const ny = Math.max(-1, Math.min(1, (last.clientY - r.top - r.height / 2) / (r.height / 1.2)));
+        model.classList.add("live");
+        model.style.setProperty("--ry", `${-13 + nx * 11}deg`);
+        model.style.setProperty("--rx", `${7 - ny * 8}deg`);
+      });
+    }, { passive: true });
+    hero.addEventListener("pointerleave", () => {
+      model.classList.remove("live");
+      model.style.removeProperty("--ry");
+      model.style.removeProperty("--rx");
+    });
+  }
+
+  // Equity categories as 3D columns: drag (or swipe sideways) to turn the floor, point at a column to read it.
+  function initSky(stage) {
+    const section = stage.closest(".sky"), plane = $(".sky-plane", stage), fit = $(".sky-fit", stage);
+    const read = $(".sky-read", section), cols = $$(".sky-col", plane);
+    const BASE_RX = 58, BASE_RZ = -18;
+    let rx = BASE_RX, rz = BASE_RZ, idle = !REDUCE, visible = false, down = null, dragged = false;
+    const setRot = () => { plane.style.setProperty("--rx", `${rx}deg`); plane.style.setProperty("--rz", `${rz}deg`); };
+
+    // Scale the model to the stage, so it fits from a phone to a desktop.
+    const W = parseFloat(plane.style.getPropertyValue("--w")) || 800;
+    const fitTo = () => {
+      const s = Math.min(1, Math.max(.38, stage.clientWidth / (W + (stage.clientWidth < 700 ? 30 : 120))));
+      fit.style.setProperty("--s", s);
+      stage.style.height = `${Math.round(390 * s + 40)}px`;
+    };
+    new ResizeObserver(fitTo).observe(stage);
+
+    // The readout follows the column you point at or focus.
+    const show = (col) => {
+      cols.forEach((c) => c.classList.toggle("on", c === col));
+      const d = col.dataset, k = (n) => $(`[data-k="${n}"]`, read);
+      k("name").textContent = d.name;
+      k("n").textContent = d.n;
+      k("best").textContent = d.best;
+      k("best").href = d.bestUrl;
+      k("best-r").textContent = d.bestR;
+      k("cat").href = col.getAttribute("href");
+      roll(k("med"), d.med, k("med").textContent, 400);
+    };
+    cols.forEach((c) => {
+      c.addEventListener("pointerenter", () => { if (!down) show(c); });
+      c.addEventListener("focus", () => show(c));
+    });
+    if (cols.length) cols[cols.length - 1].classList.add("on");
+
+    // Drag to turn. A drag is not a click on the column under it.
+    stage.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; dragged = false; });
+    addEventListener("pointermove", (e) => {
+      if (!down) return;
+      const dx = e.clientX - down[0], dy = e.clientY - down[1];
+      if (!dragged && Math.hypot(dx, dy) < 5) return;
+      dragged = true; idle = false;
+      stage.classList.add("dragging");
+      rz = Math.max(-60, Math.min(30, rz + dx * .3));
+      if (e.pointerType !== "touch") rx = Math.max(30, Math.min(72, rx - dy * .2));
+      down = [e.clientX, e.clientY];
+      setRot();
+    }, { passive: true });
+    const up = () => { down = null; stage.classList.remove("dragging"); };
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+    stage.addEventListener("click", (e) => { if (dragged) { e.preventDefault(); dragged = false; } }, true);
+    stage.addEventListener("dblclick", () => { rx = BASE_RX; rz = BASE_RZ; setRot(); });
+
+    // Grow the columns the first time they come into view; sway gently while on screen until someone drags.
+    new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      if (visible) section.classList.add("grown");
+    }, { threshold: .25 }).observe(stage);
+    if (REDUCE) return;
+    const t0 = performance.now();
+    const tick = (now) => {
+      if (!idle) return;
+      if (visible) { rz = BASE_RZ + Math.sin((now - t0) / 2600) * 7; setRot(); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  // Tool cards and category leaders lean toward the pointer.
+  function initCardTilt() {
+    if (REDUCE || !matchMedia("(hover: hover)").matches) return;
+    for (const card of $$(".tool, .leader")) {
+      card.classList.add("tilt");
+      card.addEventListener("pointermove", (e) => {
+        const r = card.getBoundingClientRect();
+        const nx = (e.clientX - r.left) / r.width - .5, ny = (e.clientY - r.top) / r.height - .5;
+        card.style.transform = `perspective(900px) rotateX(${(-ny * 6).toFixed(2)}deg) rotateY(${(nx * 7).toFixed(2)}deg) translateY(-3px)`;
+      }, { passive: true });
+      card.addEventListener("pointerleave", () => { card.style.transform = ""; });
+    }
+  }
+
   // ------------------------------------------------------------------ boot
   // Shared with page scripts loaded after this one (portfolio.js).
   window.FK = { PAGE, BASE, DAY, $, $$, h, inr, pct, shortInr, fmtDay, isoToDay, dayToIso, loadFunds, loadNav, initSearch, xirr,
     stat, swapStats, numberField, fundUrl, roll, whenVisible };
   initMotion();
+  $$(".js-tilt3d").forEach(initTilt3d);
+  $$(".js-sky").forEach(initSky);
+  initCardTilt();
   if (PAGE.agent) initChat();
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });
   if (PAGE.page === "compare") guard(initCompare)($(".js-compare"));
