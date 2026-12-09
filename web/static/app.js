@@ -916,7 +916,12 @@
     const targets = $$("main .card, main .kpi, main .banner, main .section-head, main .stats-row, main .pills, main .hero > *, main > h1, main > .lead");
     const io = new IntersectionObserver((entries) => entries.forEach((e) => {
       if (!e.isIntersecting) return;
-      e.target.classList.add("in"); io.unobserve(e.target);
+      const el = e.target;
+      el.classList.add("in"); io.unobserve(el);
+      // Once it has landed, drop the reveal styles so the block's own hover effects take over again.
+      const done = () => { el.classList.remove("reveal", "in"); el.style.removeProperty("--d"); };
+      el.addEventListener("transitionend", (t) => { if (t.target === el && t.propertyName === "transform") done(); });
+      setTimeout(done, 1600);
     }), { rootMargin: "0px 0px -6% 0px" });
     const order = new Map();
     for (const el of targets) {
@@ -1053,17 +1058,19 @@
     requestAnimationFrame(tick);
   }
 
-  // Tool cards and category leaders lean toward the pointer.
+  // Cards on every page lean toward the pointer: tools, leaders, KPI tiles, link cards, compare presets, partners.
   function initCardTilt() {
     if (REDUCE || !matchMedia("(hover: hover)").matches) return;
-    for (const card of $$(".tool, .leader")) {
+    for (const card of $$(".tool, .leader, .kpi, a.card, .preset, .partner")) {
       card.classList.add("tilt");
       card.addEventListener("pointermove", (e) => {
+        if (card.classList.contains("reveal")) return;      // still swinging into place
+        card.classList.add("tilting");
         const r = card.getBoundingClientRect();
         const nx = (e.clientX - r.left) / r.width - .5, ny = (e.clientY - r.top) / r.height - .5;
         card.style.transform = `perspective(900px) rotateX(${(-ny * 6).toFixed(2)}deg) rotateY(${(nx * 7).toFixed(2)}deg) translateY(-3px)`;
       }, { passive: true });
-      card.addEventListener("pointerleave", () => { card.style.transform = ""; });
+      card.addEventListener("pointerleave", () => { card.style.transform = ""; card.classList.remove("tilting"); });
     }
   }
 

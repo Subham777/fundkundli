@@ -355,11 +355,11 @@ main > p, main > ul { max-width: 720px; color: #c3cbdb; }
   background-image: linear-gradient(100deg, #22d3ee, #818cf8, #c084fc, #818cf8, #22d3ee);
   background-size: 200% auto; animation: shimmer-text 6s linear infinite; }
 
-/* Scroll reveal: rise out of a soft blur. */
-.motion .reveal { opacity: 0; transform: translateY(22px) scale(.985); filter: blur(4px);
-  transition: opacity .7s cubic-bezier(.2, .7, .2, 1), transform .7s cubic-bezier(.2, .7, .2, 1), filter .7s ease;
+/* Scroll reveal: blocks swing up out of the page, tilted back in 3D, and settle flat. app.js takes the class off once
+   they land, so hover effects work as usual afterwards. */
+.motion .reveal { transform-origin: 50% 100%; transition: opacity .8s cubic-bezier(.2, .7, .2, 1), transform 1s cubic-bezier(.16, .84, .24, 1);
   transition-delay: var(--d, 0ms); }
-.motion .reveal.in { opacity: 1; transform: none; filter: none; }
+.motion .reveal:not(.in) { opacity: 0; transform: perspective(1100px) translate3d(0, 44px, -60px) rotateX(16deg); }
 
 /* Cursor spotlight: a soft glow inside the card plus a lit edge that tracks the pointer. */
 .kpi, .stat, .preset { position: relative; }
@@ -823,7 +823,7 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
 .sky-table .num { text-align: right; font-family: var(--mono); }
 
 /* Cards that lean toward the pointer (set by app.js on pointer devices) */
-.tilt { transform-style: preserve-3d; will-change: transform; }
+.tilt { transform-style: preserve-3d; }
 
 
 /* Contact */
@@ -878,3 +878,55 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
 .qt-line { fill: none; stroke: var(--cyan); stroke-width: 2; stroke-linejoin: round; }
 .qt-dot { stroke: var(--cyan); stroke-width: 8; stroke-linecap: round; opacity: 0; }
 .qt g:hover .qt-dot, .qt g:last-of-type .qt-dot { opacity: 1; }
+
+/* ================================================================== 3D, site-wide
+   Plain CSS: page headers carry a turning kundli plate, the kundli chart stands up as it scrolls in, ranking rows
+   swing into place, headers tilt away as they scroll off, a progress line runs under the top bar, and moving
+   between pages is a short 3D cross-fade. Scroll-linked effects only where the browser supports them; nothing moves
+   for reduced motion. */
+.page-head:not(:has(.search)), .fund-hero { position: relative; isolation: isolate; }
+.page-head:not(:has(.search))::after, .fund-hero::after { content: ""; position: absolute; z-index: -1; right: -10px; top: -14px;
+  width: 260px; aspect-ratio: 1; pointer-events: none; background: var(--grad); opacity: .2;
+  -webkit-mask: var(--kundli-lines) center / contain no-repeat; mask: var(--kundli-lines) center / contain no-repeat;
+  transform: perspective(700px) rotateX(60deg) rotateZ(24deg); filter: drop-shadow(0 0 10px rgb(34 211 238 / .6)); }
+.motion .page-head:not(:has(.search))::after, .motion .fund-hero::after { animation: plate-turn 48s linear infinite; }
+@keyframes plate-turn { from { transform: perspective(700px) rotateX(60deg) rotateZ(0); }
+  to { transform: perspective(700px) rotateX(60deg) rotateZ(360deg); } }
+@media (max-width: 767.98px) { .page-head:not(:has(.search))::after, .fund-hero::after { width: 160px; opacity: .14; right: -24px; } }
+
+/* Cards that lean toward the pointer get a little depth while they do */
+.tilting { box-shadow: 0 30px 60px -30px rgb(34 211 238 / .35), 0 1px 0 rgb(255 255 255 / .05) inset; }
+
+@supports (animation-timeline: view()) {
+  /* The kundli chart lies flat on the page and stands up as you scroll to it. */
+  .motion .kundli { transform-origin: 50% 100%; animation: kundli-stand linear both; animation-timeline: view();
+    animation-range: entry 0% cover 42%; }
+  @keyframes kundli-stand { from { opacity: .15; transform: perspective(900px) rotateX(62deg) scale(.82); }
+    to { opacity: 1; transform: perspective(900px) rotateX(0) scale(1); } }
+
+  /* Ranking rows swing up into place. */
+  .motion .rank tbody tr { transform-origin: 50% 0; animation: row-swing linear both; animation-timeline: view();
+    animation-range: entry 0% entry 100%; }
+  @keyframes row-swing { from { opacity: 0; transform: perspective(900px) translateY(22px) rotateX(-38deg); } }
+
+  /* Short page headers (not a fund page's, which holds its KPI tiles) tilt back and fade as they scroll off the top. */
+  .motion :is(.page-head:not(:has(.search)), .hero-3d) { transform-origin: 50% 0; animation: tilt-away linear both;
+    animation-timeline: view(); animation-range: exit 0% exit 100%; }
+  @keyframes tilt-away { to { opacity: .1; transform: perspective(1100px) translateZ(-90px) rotateX(24deg); } }
+}
+
+@supports (animation-timeline: scroll()) {
+  .motion .top::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--grad);
+    transform-origin: 0 50%; animation: read-progress linear both; animation-timeline: scroll(root); }
+  @keyframes read-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+}
+
+/* Between pages: the old page sinks back, the new one swings up. The top bar stays put. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  .top { view-transition-name: topbar; }
+  ::view-transition-old(root) { animation: page-out .28s cubic-bezier(.4, 0, 1, 1) both; }
+  ::view-transition-new(root) { animation: page-in .55s cubic-bezier(.16, .84, .24, 1) both; }
+  @keyframes page-out { to { opacity: 0; transform: perspective(1400px) translateZ(-70px) rotateX(5deg); } }
+  @keyframes page-in { from { opacity: 0; transform: perspective(1400px) translateY(36px) rotateX(-7deg); } }
+}
