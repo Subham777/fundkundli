@@ -8,9 +8,9 @@
  * Bundled with three.js into web/static/galaxy.js (`npm run build` in this folder); app.js imports it lazily.
  */
 import {
-  AdditiveBlending, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group,
-  LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Points, Quaternion, Scene,
-  ShaderMaterial, Vector3, WebGLRenderer,
+  BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, LineBasicMaterial, LineSegments, Mesh,
+  MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Points, Quaternion, Scene, ShaderMaterial, SphereGeometry, Vector3,
+  WebGLRenderer,
 } from "three";
 
 // Three groups only: a scatter can't keep more than three colours apart for every reader (validated palette).
@@ -122,68 +122,118 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
   const mat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, transparent: true, depthWrite: true });
   const cloud = new Points(geo, mat);
 
-  // ---- the chart box. WebGL draws lines one pixel thin, so the axes are solid rods with arrowheads; soft floor
-  // and back-wall panels give the box its depth; the grid and the return guides are lines on those panels.
-  const lines = [];
-  const seg = (a, b) => lines.push(...a, ...b);
-  for (let k = 0; k <= 10; k++) {                       // floor grid
-    const x = lerp(X0, X1, k / 10), z = lerp(Z0, Z1, k / 10);
-    seg([x, Y0, Z0], [x, Y0, Z1]); seg([X0, Y0, z], [X1, Y0, z]);
-  }
-  const grid = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(lines, 3)),
-    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .13 }));
+  // ---- the stage: a white floor whose grid fades out past the box, a faint back wall carrying the return guides,
+  // a soft shadow under every sphere, and three fine axes meeting at the floor's left edge.
+  const PAD = .45;
+  const floor = new Mesh(new PlaneGeometry(X1 - X0 + 2 * PAD, Z1 - Z0 + 2 * PAD), new ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uMin: { value: [X0, Z0] }, uMax: { value: [X1, Z1] } },
+    vertexShader: "varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }",
+    fragmentShader: `
+      uniform vec2 uMin; uniform vec2 uMax; varying vec3 vW;
+      void main() {
+        vec2 p = vW.xz;
+        vec2 g = (p - uMin) / (uMax - uMin) * 10.;
+        vec2 gw = abs(fract(g - .5) - .5) / fwidth(g);
+        float line = 1. - min(min(gw.x, gw.y), 1.);
+        float out_ = length(max(max(uMin - p, p - uMax), 0.));
+        float fade = 1. - smoothstep(0., ${PAD.toFixed(2)}, out_);
+        float a = fade * (.78 + line * .16 * (1. - smoothstep(0., .02, out_)));
+        gl_FragColor = vec4(mix(vec3(1.), vec3(.12, .13, .16), line * .22 * fade), a);
+      }`,
+  }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = Y0 - .003;
+  floor.renderOrder = -3;
+
+  const wall = new Mesh(new PlaneGeometry(X1 - X0, Y1 - Y0 + .15), new ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }",
+    fragmentShader: `varying vec2 vUv; void main(){
+      float a = .5 * (1. - smoothstep(.55, 1., vUv.y)) * smoothstep(0., .08, vUv.x) * (1. - smoothstep(.92, 1., vUv.x));
+      gl_FragColor = vec4(1., 1., 1., a); }`,
+  }));
+  wall.position.set(0, (Y0 + Y1 + .15) / 2, Z0 - .003);
+  wall.renderOrder = -3;
+
   const yTicks = [0, .1, .2, .3];
   const guides = [];
-  for (const r of yTicks) guides.push([X0, yOf(r), Z0], [X1, yOf(r), Z0]);  // return guides on the back wall
-  const axes = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(guides.flat(), 3)),
-    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .3 }));
+  for (const r of yTicks) guides.push([X0, yOf(r), Z0], [X1, yOf(r), Z0]);
+  const guideLines = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(guides.flat(), 3)),
+    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .16 }));
+  guideLines.renderOrder = -2;
 
-  const panel = (wd, ht, at, rot, opacity) => {
-    const m = new Mesh(new PlaneGeometry(wd, ht), new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity,
-      side: DoubleSide, depthWrite: false }));
-    m.position.set(...at); m.rotation.set(...rot); m.renderOrder = -1;
-    return m;
-  };
+  // Shadows: one soft blob per sphere on the floor, flattened by the camera's angle to it, wider and fainter
+  // the higher the sphere floats. They come in with the cloud and hide with their group.
+  const shadowU = { uForm: uniforms.uForm, uPx: uniforms.uPx, uVis: uniforms.uVis, uFloor: { value: Y0 }, uSquash: { value: .5 } };
+  const shadows = new Points(geo, new ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: shadowU,
+    vertexShader: `
+      attribute float size; attribute float grp; attribute float delay;
+      uniform float uForm; uniform float uPx; uniform vec3 uVis; uniform float uFloor;
+      varying float vA;
+      void main() {
+        float t = clamp((uForm - delay * .35) / .65, 0., 1.);
+        float vis = grp < .5 ? uVis.x : (grp < 1.5 ? uVis.y : uVis.z);
+        float hgt = max(position.y - uFloor, 0.);
+        vec4 mv = modelViewMatrix * vec4(position.x, uFloor, position.z, 1.);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = size * uPx * (4.2 / -mv.z) * (1.25 + hgt * .45) * vis;
+        vA = vis * t * .11 / (1. + hgt * 1.6);
+      }`,
+    fragmentShader: `
+      uniform float uSquash; varying float vA;
+      void main() {
+        vec2 c = (gl_PointCoord - .5) * 2.;
+        c.y /= max(uSquash, .12);
+        float d = length(c);
+        if (d > 1.) discard;
+        float k = 1. - d * d;
+        gl_FragColor = vec4(.05, .07, .12, vA * k * k);
+      }`,
+  }));
+  shadows.renderOrder = -1;
+
+  // Fine axes: thin rods with round end caps and short ticks.
   const box = new Group();
-  box.add(panel(X1 - X0, Z1 - Z0, [0, Y0 - .002, 0], [-Math.PI / 2, 0, 0], .75),          // floor
-    panel(X1 - X0, Y1 - Y0, [0, (Y0 + Y1) / 2, Z0 - .002], [0, 0, 0], .45));              // back wall
-
-  const ink = new MeshBasicMaterial({ color: 0x2c2c2e });
+  const ink = new MeshBasicMaterial({ color: 0x3a3a3c });
   const UP = new Vector3(0, 1, 0);
-  const rod = (a, b, r = .011) => {
+  const rod = (a, b, r = .0065) => {
     const A = new Vector3(...a), B = new Vector3(...b), d = B.clone().sub(A);
-    const m = new Mesh(new CylinderGeometry(r, r, d.length(), 10), ink);
+    const m = new Mesh(new CylinderGeometry(r, r, d.length(), 8), ink);
     m.position.copy(A).add(B).multiplyScalar(.5);
     m.quaternion.copy(new Quaternion().setFromUnitVectors(UP, d.normalize()));
     box.add(m);
   };
-  const arrow = (from, to) => {
-    rod(from, to);
-    const B = new Vector3(...to), d = B.clone().sub(new Vector3(...from)).normalize();
-    const cone = new Mesh(new ConeGeometry(.045, .13, 18), ink);
-    cone.position.copy(B).addScaledVector(d, .06);
-    cone.quaternion.copy(new Quaternion().setFromUnitVectors(UP, d));
-    box.add(cone);
-  };
-  arrow([X0, Y0, Z0], [X0, Y1 + .12, Z0]);           // return, up the back-left corner
-  arrow([X0, Y0, Z1], [X1 + .12, Y0, Z1]);           // expense ratio, along the front edge
-  arrow([X0, Y0, Z0], [X0, Y0, Z1 + .14]);           // fund size, toward the viewer
-  for (const r of yTicks) rod([X0 - .07, yOf(r), Z0], [X0, yOf(r), Z0], .007);
-  for (const t of [0, .01, .02]) rod([xOf(t), Y0, Z1], [xOf(t), Y0, Z1 + .07], .007);
-  for (const a of [1, 100, 10000]) rod([X0 - .07, Y0, zOf(a)], [X0, Y0, zOf(a)], .007);
+  const cap = (at, r = .026) => { const m = new Mesh(new SphereGeometry(r, 16, 12), ink); m.position.set(...at); box.add(m); };
+  rod([X0, Y0, Z0], [X0, Y1 + .06, Z0]); cap([X0, Y1 + .06, Z0]);       // return, up the back-left corner
+  rod([X0, Y0, Z1], [X1 + .06, Y0, Z1]); cap([X1 + .06, Y0, Z1]);       // expense ratio, along the front edge
+  rod([X0, Y0, Z0], [X0, Y0, Z1]); cap([X0, Y0, Z0], .02); cap([X0, Y0, Z1], .02);  // fund size, up the left side
+  for (const r of yTicks) rod([X0 - .06, yOf(r), Z0], [X0, yOf(r), Z0], .004);
+  for (const t of [0, .01, .02]) rod([xOf(t), Y0, Z1], [xOf(t), Y0, Z1 + .06], .004);
+  for (const a of [1, 100, 10000]) rod([X0 - .06, Y0, zOf(a)], [X0, Y0, zOf(a)], .004);
 
-  // A faint glow under the cloud, so it reads as floating over the floor.
-  const halo = new Points(new BufferGeometry().setAttribute("position", new Float32BufferAttribute([0, Y0 + .01, 0], 3)),
-    new ShaderMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uPx: uniforms.uPx },
-      vertexShader: "uniform float uPx; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); gl_Position = projectionMatrix * mv; gl_PointSize = 900. * uPx / -mv.z; }",
-      fragmentShader: "void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(.03,.45,.6, .10 * smoothstep(.5, 0., d)); }" }));
+  // Reading lines for the fund under the pointer: down to the floor, out to the cost and size axes, back to the
+  // return axis.
+  const readPos = new Float32Array(5 * 2 * 3);
+  const reading = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(readPos, 3)),
+    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .55 }));
+  reading.visible = false;
+  const showReading = (i) => {
+    reading.visible = i >= 0;
+    if (i < 0) return;
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+    const segs = [[x, y, z], [x, Y0, z], [x, Y0, z], [x, Y0, Z1], [x, Y0, z], [X0, Y0, z], [x, y, z], [x, y, Z0], [x, y, Z0], [X0, y, Z0]];
+    const attr = reading.geometry.getAttribute("position");
+    attr.array.set(segs.flat()); attr.needsUpdate = true;
+    reading.geometry.computeBoundingSphere();
+  };
 
   const scene = new Scene();
-  scene.add(box, grid, axes, halo, cloud);
-  const camera = new PerspectiveCamera(38, 1, .1, 60);
-  // On phones the captions sit at the bottom, so the chart is aimed a little higher on screen.
-  const baseY = () => (w < 640 ? -.45 : .05);
-  const target = new Vector3(0, .05, 0);
+  scene.add(floor, wall, guideLines, shadows, box, reading, cloud);
+  const camera = new PerspectiveCamera(36, 1, .1, 80);
+  const CENTER = new Vector3(0, (Y0 + Y1) / 2, 0);
+  const target = CENTER.clone();
 
   // ---- HTML labels pinned to points in the scene
   const label = (text, at, cls, show) => {
@@ -194,11 +244,11 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
     return { el, at: new Vector3(...at), show };
   };
   const L = [
-    label("5-year return, a year", [X0, Y1 + .16, Z0], "gx-axis", .30),
+    label("5-year return, a year", [X0, Y1 + .22, Z0], "gx-axis", .30),
     ...yTicks.map((r) => label(`${Math.round(r * 100)}%`, [X0 - .12, yOf(r), Z0], "gx-tick", .30)),
     label("Expense ratio", [X1 + .55, Y0 + .02, Z1], "gx-axis", .52),
-    ...[0, .01, .02].map((t) => label(`${t * 100}%`, [xOf(t), Y0 - .12, Z1 + .12], "gx-tick", .52)),
-    label("Fund size: bigger is nearer", [X0, Y0 - .06, Z1 + .62], "gx-axis", .74),
+    ...[.01, .02].map((t) => label(`${t * 100}%`, [xOf(t), Y0 - .12, Z1 + .12], "gx-tick", .52)),
+    label("Fund size: bigger is nearer", [X0 - .2, Y0 - .12, Z1 + .38], "gx-axis", .74),
     label("₹1 Cr", [X0 - .22, Y0 - .02, zOf(1)], "gx-tick", .74),
     label("₹100 Cr", [X0 - .26, Y0 - .02, zOf(100)], "gx-tick", .74),
     label("₹10,000 Cr", [X0 - .3, Y0 - .02, zOf(10000)], "gx-tick", .74),
@@ -223,18 +273,27 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
   const story = (p) => ({
     form: reduce ? 1 : smooth(0, .3, p),
     theta: lerp(1.05, -.62, smooth(0, 1, p)),
-    phi: lerp(.78, 1.28, smooth(0, .8, p)),
-    radius: lerp(8.4, 6.1, smooth(0, .9, p)),
+    phi: lerp(.82, 1.2, smooth(0, .8, p)),
+    zoom: lerp(1.5, 1.0, smooth(0, .9, p)),
   });
+  const BOX_R = 2.25;                                   // radius of a sphere that holds the box and its labels
   const place = () => {
     const s = story(reduce ? 1 : progress);
-    const theta = s.theta + dragT, phi = clamp(s.phi + dragP, .35, 1.52);
-    // Narrow screens see less sideways: pull back until the box fits the width.
-    const rad = s.radius * Math.max(1, 1.1 / camera.aspect);
+    const theta = s.theta + dragT, phi = clamp(s.phi + dragP, .35, 1.5);
+    // Distance that fits the box whichever way the screen is narrower.
+    const vf = camera.fov * Math.PI / 360, hf = Math.atan(Math.tan(vf) * camera.aspect);
+    const rad = BOX_R / Math.sin(Math.min(vf, hf)) * s.zoom;
     camera.position.set(target.x + rad * Math.sin(phi) * Math.sin(theta), target.y + rad * Math.cos(phi),
       target.z + rad * Math.sin(phi) * Math.cos(theta));
     camera.lookAt(target);
+    shadowU.uSquash.value = Math.cos(phi);
     uniforms.uForm.value = s.form;
+  };
+  // Frame the chart beside the captions: right of them on wide screens, above them on phones.
+  const frame3d = () => {
+    if (w >= 900) camera.setViewOffset(w, h, -w * .13, 0, w, h);
+    else if (w < 640) camera.setViewOffset(w, h, 0, h * .14, w, h);
+    else camera.clearViewOffset();
   };
 
   const v = new Vector3();
@@ -270,6 +329,7 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
   };
   const showTip = (i, cx, cy) => {
     hover = i; uniforms.uHover.value = i;
+    showReading(i);
     if (i < 0) { tip.hidden = true; canvas.style.cursor = ""; return; }
     const f = pts[i], r = root.getBoundingClientRect();
     tip.innerHTML = "";
@@ -314,9 +374,9 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
   // ---- sizing, scroll and the render loop (runs only while the section is on screen)
   const resize = () => {
     w = canvas.clientWidth; h = canvas.clientHeight;
-    target.y = baseY();
     renderer.setSize(w, h, false);
     camera.aspect = w / Math.max(h, 1);
+    frame3d();
     camera.updateProjectionMatrix();
     wake();
   };
@@ -337,7 +397,7 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
       if (Math.abs(vis[g] - visTarget[g]) > .01) { vis[g] += (visTarget[g] - vis[g]) * .18; busy = true; } else vis[g] = visTarget[g];
     }
     uniforms.uVis.value.set(vis[0], vis[1], vis[2]);
-    if (!reduce && onScreen && !down) { target.y = baseY() + Math.sin(now / 2400) * .03; busy = true; }   // a slow breath
+    if (!reduce && onScreen && !down) { target.y = CENTER.y + Math.sin(now / 2400) * .03; busy = true; }   // a slow breath
     place();
     renderer.render(scene, camera);
     drawLabels();
