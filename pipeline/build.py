@@ -891,7 +891,7 @@ A fund that can't be matched shows no figure rather than a guess.</p>
             if detail:
                 parts.append(f'<text class="k-label" x="{x}" y="{top + 16 + len(lines) * 15 - 1}">{esc(detail)}</text>')
         return f"""<svg class="kundli" viewBox="-4 -4 368 368" role="img" aria-label="{esc(label)}">
-<defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset=".55" stop-color="#818cf8"/><stop offset="1" stop-color="#c084fc"/></linearGradient></defs>
+<defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0891b2"/><stop offset=".55" stop-color="#6366f1"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>
 <rect class="k-bg" x="0" y="0" width="360" height="360" rx="6"/>
 <path class="k-diamond" d="M180 0L360 180L180 360L0 180Z"/>
 <path class="k-lines" d="M0 0H360V360H0Z M0 0L360 360 M360 0L0 360 M180 0L360 180L180 360L0 180Z"/>
@@ -1381,8 +1381,7 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
                           f"<div class='pills'>{links}</div></details>")
 
         body = f"""
-<section class="hero hero-split">
- <div class="hero-copy">
+<section class="hero hero-center">
   <div class="eyebrow live"><span class="dot"></span>Live · NAVs updated {self.as_of:%d %b %Y}</div>
   <h1>Every Indian mutual&nbsp;fund, <span class="grad">decoded.</span></h1>
   <p class="lead">Real returns, costs and SIP results for {n_funds:,} funds, from official AMFI data. Check your own
@@ -1391,11 +1390,11 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
     <input class="form-control form-control-lg" type="search" placeholder="Search any fund, e.g. Parag Parikh Flexi Cap" aria-label="Search funds" autocomplete="off">
     <kbd data-nosnippet>/</kbd><ul class="results" role="listbox"></ul></div>
   <div class="popular"><span class="muted small">Popular</span>{popular_html}</div>
- </div>
- {hero_card}
 </section>
+{self.galaxy()}
 {pulse}
 <section class="stats-row stats-wide">{stats_html}</section>
+{self.real_result(hero_card)}
 {tools}
 {self.skyline(categories)}
 {gap_html}
@@ -1424,6 +1423,49 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
 
     def fy_short(self) -> str:
         return f"FY {fy_label(self.as_of)}"
+
+    def galaxy(self) -> str:
+        """Every fund with five years of history as a 3D chart (web/galaxy/galaxy.js, three.js). The section pins while
+        its captions scroll past: the cloud forms, then the camera swings round as each axis is explained. Without
+        WebGL or JavaScript the captions still read as a short explanation with a link to the rankings."""
+        steps = [
+            ("<span class='gx-count'>About 1,000</span> funds. One universe.",
+             "Every direct plan with five years of history, placed by what it returned, what it costs and how big it is."),
+            ("Up is return.", "The higher a fund sits, the more it returned a year over the last five years."),
+            ("Right is cost.", "Further right charges a higher expense ratio. The corner worth looking for is high and to the left."),
+            ("Nearer is bigger.", ("Fund size runs front to back, and bigger funds are bigger spheres. Drag to turn it, "
+                                   "point at one to read it, and click to open the fund.")),
+        ]
+        step_html = "".join(f"<div class='gx-step'><div class='gx-card'><h2>{t}</h2><p>{d}</p></div></div>" for t, d in steps)
+        legend = "".join(f"<button type='button' aria-pressed='true' style='--c:{c}'><i></i>{name} <span class='gx-n'></span></button>"
+                         for name, c in (("Equity", "#257de0"), ("Debt", "#f47230"), ("Hybrid &amp; other", "#00b894")))
+        return f"""
+<section class="galaxy js-galaxy" aria-label="Every fund with five years of history, as a 3D chart">
+  <div class="gx-stage">
+    <canvas class="gx-canvas" aria-hidden="true"></canvas>
+    <div class="gx-labels" aria-hidden="true"></div>
+    <div class="gx-tip" hidden></div>
+    <div class="gx-legend" aria-label="Show or hide a kind of fund">{legend}</div>
+    <p class="gx-nogl-note muted small">Your browser can't draw the 3D chart. <a href="{self.url('best/')}">See every category ranked</a>.</p>
+  </div>
+  <div class="gx-steps">{step_html}</div>
+</section>"""
+
+    def real_result(self, card: str) -> str:
+        """The 3D SIP result card in its own feature row: copy on the left, the card turning on the right."""
+        if not card:
+            return ""
+        return f"""
+<section class="feature-row">
+  <div class="feature-copy">
+    <div class="eyebrow">Real result, not a projection</div>
+    <h2 class="display-h2">See what a SIP <span class="grad">really</span> made.</h2>
+    <p class="lead">Every fund page runs a real monthly SIP through every actual NAV since the fund began, so you see
+    what investors really ended up with, not a straight-line guess.</p>
+    <a class="link-arrow" href="{self.url('calculators/')}">Try it on any fund</a>
+  </div>
+  {card}
+</section>"""
 
     def hero_3d(self, hero: dict) -> str:
         """The hero card set in 3D: tilted toward the search, a kundli chart glowing behind it, two figures floating
@@ -1514,8 +1556,8 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
     <div><span class="muted small">XIRR</span><b class="mono up">{pct(hero['xirr'])}</b></div>
   </div>
   <svg class="hc-chart" viewBox="0 0 {w} {h}" preserveAspectRatio="none" aria-hidden="true">
-    <defs><linearGradient id="hcfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity=".35"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></linearGradient>
-    <linearGradient id="hcline" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset=".6" stop-color="#818cf8"/><stop offset="1" stop-color="#c084fc"/></linearGradient></defs>
+    <defs><linearGradient id="hcfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0891b2" stop-opacity=".35"/><stop offset="1" stop-color="#0891b2" stop-opacity="0"/></linearGradient>
+    <linearGradient id="hcline" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0891b2"/><stop offset=".6" stop-color="#6366f1"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs>
     <path class="hc-area" d="{area}" fill="url(#hcfill)"/>
     <polyline class="hc-invested" points="{invested}" fill="none"/>
     <polyline class="hc-value" points="{value}" fill="none" stroke="url(#hcline)" pathLength="1"/>

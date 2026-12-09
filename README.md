@@ -19,6 +19,11 @@ Search any of ~4,000 open-ended funds and see:
 
 No sign-up. Everything runs in your browser on static files.
 
+The homepage's 3D fund universe (every fund with five years of history, placed by return, cost and size) is
+`web/galaxy/galaxy.js`, bundled with three.js into `web/static/galaxy.js`, which is committed. After changing the
+source, rebuild it with `cd web/galaxy && npm install && npm run build`. `app.js` loads it only when the section
+comes near, so the rest of the page never waits for it.
+
 ## How it works
 
 ```

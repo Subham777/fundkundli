@@ -240,7 +240,7 @@
       root.style.setProperty("--plot-w", `${W - pad.l - pad.r}px`);
       // Scan head: a bright line with a fading comet trail behind it.
       const tid = "t" + Math.random().toString(36).slice(2, 8), trail = svg("linearGradient", { id: tid, x1: 0, x2: 1, y1: 0, y2: 0 });
-      trail.append(svg("stop", { offset: "0", style: "stop-color:#22d3ee;stop-opacity:0" }), svg("stop", { offset: "1", style: "stop-color:#22d3ee;stop-opacity:.28" }));
+      trail.append(svg("stop", { offset: "0", style: "stop-color:#0891b2;stop-opacity:0" }), svg("stop", { offset: "1", style: "stop-color:#0891b2;stop-opacity:.28" }));
       const tdefs = svg("defs"); tdefs.append(trail);
       const scan = svg("g", { class: "scan" });
       scan.append(svg("rect", { x: pad.l - 90, y: pad.t, width: 90, height: H - pad.t - pad.b, style: `fill:url(#${tid})` }),
@@ -968,7 +968,7 @@
   function initTilt3d(box) {
     const model = box.querySelector(".h3d");
     if (REDUCE || !model || !matchMedia("(hover: hover)").matches) return;
-    const hero = box.closest(".hero") || box;
+    const hero = box.closest(".hero, .feature-row") || box;
     let raf = 0, last = null;
     hero.addEventListener("pointermove", (e) => {
       last = e;
@@ -987,6 +987,24 @@
       model.style.removeProperty("--ry");
       model.style.removeProperty("--rx");
     });
+  }
+
+  // The 3D fund universe: three.js and the scene load only as the section comes near, so the page shows first.
+  const SCRIPT_V = (document.currentScript && new URL(document.currentScript.src).search) || "";
+  function initGalaxy(section) {
+    const go = async () => {
+      try {
+        const [{ mountGalaxy }, data] = await Promise.all([import(`${BASE}static/galaxy.js${SCRIPT_V}`), loadFunds()]);
+        const crore = (x) => "₹" + Math.round(x).toLocaleString("en-IN") + " Cr";
+        const pct2 = (x) => (x * 100).toFixed(2) + "%";
+        mountGalaxy($(".gx-stage", section), { funds: data.list, fundUrl, reduce: REDUCE, fmt: { pct, pct2, crore } });
+      } catch (e) {
+        section.classList.add("gx-nogl");
+        console.error(e);
+      }
+    };
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); go(); } }, { rootMargin: "800px 0px" });
+    io.observe(section);
   }
 
   // Equity categories as 3D columns: drag (or swipe sideways) to turn the floor, point at a column to read it.
@@ -1081,6 +1099,7 @@
   initMotion();
   $$(".js-tilt3d").forEach(initTilt3d);
   $$(".js-sky").forEach(initSky);
+  $$(".js-galaxy").forEach(initGalaxy);
   initCardTilt();
   if (PAGE.agent) initChat();
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });

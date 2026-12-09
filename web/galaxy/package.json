@@ -1,0 +1,13 @@
+{
+  "name": "fundkundli-galaxy",
+  "private": true,
+  "description": "The homepage's 3D fund universe. Bundled once into web/static/galaxy.js, which is committed; run `npm run build` here after changing galaxy.js.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild galaxy.js --bundle --format=esm --minify --target=es2020 --legal-comments=eof --outfile=../static/galaxy.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "three": "0.187.0"
+  }
+}
