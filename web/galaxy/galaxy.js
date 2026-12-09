@@ -8,8 +8,9 @@
  * Bundled with three.js into web/static/galaxy.js (`npm run build` in this folder); app.js imports it lazily.
  */
 import {
-  AdditiveBlending, BufferGeometry, Float32BufferAttribute, LineBasicMaterial, LineSegments, PerspectiveCamera,
-  Points, Scene, ShaderMaterial, Vector3, WebGLRenderer,
+  AdditiveBlending, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group,
+  LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial, PerspectiveCamera, PlaneGeometry, Points, Quaternion, Scene,
+  ShaderMaterial, Vector3, WebGLRenderer,
 } from "three";
 
 // Three groups only: a scatter can't keep more than three colours apart for every reader (validated palette).
@@ -121,7 +122,8 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
   const mat = new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, transparent: true, depthWrite: true });
   const cloud = new Points(geo, mat);
 
-  // ---- the chart box: a floor grid, the three axes and their ticks
+  // ---- the chart box. WebGL draws lines one pixel thin, so the axes are solid rods with arrowheads; soft floor
+  // and back-wall panels give the box its depth; the grid and the return guides are lines on those panels.
   const lines = [];
   const seg = (a, b) => lines.push(...a, ...b);
   for (let k = 0; k <= 10; k++) {                       // floor grid
@@ -129,13 +131,47 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
     seg([x, Y0, Z0], [x, Y0, Z1]); seg([X0, Y0, z], [X1, Y0, z]);
   }
   const grid = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(lines, 3)),
-    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .07 }));
-  // Return rises from the back-left corner; cost runs along the front edge; size runs up the left side.
-  const axisPts = [[X0, Y0, Z0], [X0, Y1, Z0], [X0, Y0, Z1], [X1, Y0, Z1], [X0, Y0, Z0], [X0, Y0, Z1]];
+    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .13 }));
   const yTicks = [0, .1, .2, .3];
-  for (const r of yTicks) axisPts.push([X0, yOf(r), Z0], [X1, yOf(r), Z0]);  // return guides on the back wall
-  const axes = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(axisPts.flat(), 3)),
-    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .22 }));
+  const guides = [];
+  for (const r of yTicks) guides.push([X0, yOf(r), Z0], [X1, yOf(r), Z0]);  // return guides on the back wall
+  const axes = new LineSegments(new BufferGeometry().setAttribute("position", new Float32BufferAttribute(guides.flat(), 3)),
+    new LineBasicMaterial({ color: 0x1d1d1f, transparent: true, opacity: .3 }));
+
+  const panel = (wd, ht, at, rot, opacity) => {
+    const m = new Mesh(new PlaneGeometry(wd, ht), new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity,
+      side: DoubleSide, depthWrite: false }));
+    m.position.set(...at); m.rotation.set(...rot); m.renderOrder = -1;
+    return m;
+  };
+  const box = new Group();
+  box.add(panel(X1 - X0, Z1 - Z0, [0, Y0 - .002, 0], [-Math.PI / 2, 0, 0], .75),          // floor
+    panel(X1 - X0, Y1 - Y0, [0, (Y0 + Y1) / 2, Z0 - .002], [0, 0, 0], .45));              // back wall
+
+  const ink = new MeshBasicMaterial({ color: 0x2c2c2e });
+  const UP = new Vector3(0, 1, 0);
+  const rod = (a, b, r = .011) => {
+    const A = new Vector3(...a), B = new Vector3(...b), d = B.clone().sub(A);
+    const m = new Mesh(new CylinderGeometry(r, r, d.length(), 10), ink);
+    m.position.copy(A).add(B).multiplyScalar(.5);
+    m.quaternion.copy(new Quaternion().setFromUnitVectors(UP, d.normalize()));
+    box.add(m);
+  };
+  const arrow = (from, to) => {
+    rod(from, to);
+    const B = new Vector3(...to), d = B.clone().sub(new Vector3(...from)).normalize();
+    const cone = new Mesh(new ConeGeometry(.045, .13, 18), ink);
+    cone.position.copy(B).addScaledVector(d, .06);
+    cone.quaternion.copy(new Quaternion().setFromUnitVectors(UP, d));
+    box.add(cone);
+  };
+  arrow([X0, Y0, Z0], [X0, Y1 + .12, Z0]);           // return, up the back-left corner
+  arrow([X0, Y0, Z1], [X1 + .12, Y0, Z1]);           // expense ratio, along the front edge
+  arrow([X0, Y0, Z0], [X0, Y0, Z1 + .14]);           // fund size, toward the viewer
+  for (const r of yTicks) rod([X0 - .07, yOf(r), Z0], [X0, yOf(r), Z0], .007);
+  for (const t of [0, .01, .02]) rod([xOf(t), Y0, Z1], [xOf(t), Y0, Z1 + .07], .007);
+  for (const a of [1, 100, 10000]) rod([X0 - .07, Y0, zOf(a)], [X0, Y0, zOf(a)], .007);
+
   // A faint glow under the cloud, so it reads as floating over the floor.
   const halo = new Points(new BufferGeometry().setAttribute("position", new Float32BufferAttribute([0, Y0 + .01, 0], 3)),
     new ShaderMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { uPx: uniforms.uPx },
@@ -143,7 +179,7 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
       fragmentShader: "void main(){ float d = length(gl_PointCoord - .5); gl_FragColor = vec4(.03,.45,.6, .10 * smoothstep(.5, 0., d)); }" }));
 
   const scene = new Scene();
-  scene.add(grid, axes, halo, cloud);
+  scene.add(box, grid, axes, halo, cloud);
   const camera = new PerspectiveCamera(38, 1, .1, 60);
   // On phones the captions sit at the bottom, so the chart is aimed a little higher on screen.
   const baseY = () => (w < 640 ? -.45 : .05);
@@ -160,11 +196,12 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
   const L = [
     label("5-year return, a year", [X0, Y1 + .16, Z0], "gx-axis", .30),
     ...yTicks.map((r) => label(`${Math.round(r * 100)}%`, [X0 - .12, yOf(r), Z0], "gx-tick", .30)),
-    label("Expense ratio →", [X1 - .1, Y0 - .26, Z1 + .1], "gx-axis", .52),
+    label("Expense ratio", [X1 + .55, Y0 + .02, Z1], "gx-axis", .52),
     ...[0, .01, .02].map((t) => label(`${t * 100}%`, [xOf(t), Y0 - .12, Z1 + .12], "gx-tick", .52)),
-    label("Fund size: bigger is nearer", [X0 - .45, Y0 - .1, 0], "gx-axis", .74),
-    label("₹1 Cr", [X0 - .2, Y0 - .02, Z0 + .05], "gx-tick", .74),
-    label("₹1 lakh Cr", [X0 - .25, Y0 - .02, zOf(100000)], "gx-tick", .74),
+    label("Fund size: bigger is nearer", [X0, Y0 - .06, Z1 + .62], "gx-axis", .74),
+    label("₹1 Cr", [X0 - .22, Y0 - .02, zOf(1)], "gx-tick", .74),
+    label("₹100 Cr", [X0 - .26, Y0 - .02, zOf(100)], "gx-tick", .74),
+    label("₹10,000 Cr", [X0 - .3, Y0 - .02, zOf(10000)], "gx-tick", .74),
   ];
 
   // ---- legend: counts, and a button per group to show or hide it
@@ -209,8 +246,8 @@ export function mountGalaxy(root, { funds, fundUrl, fmt, reduce }) {
       const [x, y, z] = project(l.at);
       const o = smooth(l.show, l.show + .08, p);
       l.half ??= l.el.offsetWidth / 2;                 // measured once; labels never change text
-      const cx = clamp(x, l.half + 6, w - l.half - 6);  // keep every label inside the frame on narrow screens
-      l.el.style.transform = `translate(${cx.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      const cx = clamp(x, l.half + 6, w - l.half - 6);  // keep every label inside the frame
+      l.el.style.transform = `translate(${cx.toFixed(1)}px, ${clamp(y, 16, h - 18).toFixed(1)}px)`;
       l.el.style.opacity = z < 1 ? o : 0;
     }
   };
