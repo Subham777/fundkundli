@@ -229,6 +229,11 @@ _RETAIL = re.compile(r"\bretail\b", re.IGNORECASE)
 _LEGACY = re.compile(r"\bPF\b|\bplan\s+[b-d]\b", re.IGNORECASE)
 
 
+def bare_key(name: str) -> str:
+    """Letters and digits only, lower case: compares names across AMFI's spellings."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 def parse_history_names(text: str) -> dict[int, tuple[str, str, str]]:
     """code -> (NAV Name, plan column, option column), the last row of each code winning."""
     names: dict[int, tuple[str, str, str]] = {}

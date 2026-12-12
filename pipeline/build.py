@@ -57,6 +57,7 @@ from pipeline.versus import RISK_YEARS, ROLL_YEARS, Versus, build_versus, nav_fi
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 DIST = ROOT / "dist"
+SCHEME_NAMES = ROOT / "pipeline" / "scheme_names.txt.gz"   # full AMFI names saved before AMFI dropped them
 SITE_NAME = "Fund Kundli"
 CONTACT_EMAIL = "fundkundli@gmail.com"
 OWNER_NAME = "Subham Saurabh"
@@ -1391,8 +1392,13 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
 <section class="hero hero-center">
   <div class="eyebrow live"><span class="dot"></span>Live · NAVs updated {self.as_of:%d %b %Y}</div>
   <h1>Every Indian mutual&nbsp;fund, <span class="grad">decoded.</span></h1>
-  <p class="lead">Real returns, costs and SIP results for {n_funds:,} funds, from official AMFI data. Check your own
-  portfolio and capital gains in your browser. Free, no sign-up.</p>
+  <p class="lead">Compare returns, costs and SIP growth for all&nbsp;{n_funds:,}&nbsp;funds, then check your own portfolio and
+  capital gains.</p>
+  <ul class="hero-trust">
+    <li>Official AMFI data, updated daily</li>
+    <li>Your portfolio never leaves your browser</li>
+    <li>Free, no sign-up</li>
+  </ul>
   <div class="search js-search"><svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
     <input class="form-control form-control-lg" type="search" placeholder="Search any fund, e.g. Parag Parikh Flexi Cap" aria-label="Search funds" autocomplete="off">
     <kbd data-nosnippet>/</kbd><ul class="results" role="listbox"></ul></div>
@@ -2292,11 +2298,19 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
           newsletter_form: str | None = None) -> None:
     t0 = time.time()
     schemes = amfi.parse_latest((RAW_DIR / "NAVAll.txt").read_text(encoding="utf-8"))
+    # Full names expose unclaimed, IDCW and legacy plans that NAVAll's bare names hide. AMFI stopped publishing them
+    # in December 2026, so a saved copy (from history downloads up to 3 Dec 2026) comes first; a downloaded chunk's
+    # name replaces it only when it says more than the bare name.
+    with gzip.open(SCHEME_NAMES, "rt", encoding="utf-8") as fh:
+        names = amfi.parse_history_names(fh.read())
     chunks = sorted(HISTORY_DIR.glob("*.txt.gz"))
-    if chunks:  # the newest history chunk's full names expose unclaimed, IDCW and retail plans NAVAll hides
+    if chunks:
+        bare = {s.code: amfi.bare_key(s.name) for s in schemes}
         with gzip.open(chunks[-1], "rt", encoding="utf-8", errors="replace") as fh:
-            fixed = amfi.apply_history_names(schemes, amfi.parse_history_names(fh.read()))
-        print(f"history names: {fixed} schemes corrected from {chunks[-1].name}")
+            names.update({c: v for c, v in amfi.parse_history_names(fh.read()).items()
+                          if amfi.bare_key(v[0]) != bare.get(c)})
+    fixed = amfi.apply_history_names(schemes, names)
+    print(f"full names: {fixed} schemes corrected ({len(names)} names known)")
     dropped: Counter = Counter()
     funds = select_universe(schemes, dropped)
     # The latest day that has arrived; liquid funds' advance weekend NAVs don't move it forward.
