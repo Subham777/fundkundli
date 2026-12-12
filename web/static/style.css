@@ -389,18 +389,27 @@ main > p, main > ul { max-width: 720px; color: #424245; }
 
 /* Charts: the data is revealed left to right behind a glowing scan line, then the latest point pulses. */
 @keyframes plot-reveal { from { clip-path: inset(-20px 100% -20px -20px); } to { clip-path: inset(-20px -20px -20px -20px); } }
-@keyframes scan { 0% { transform: translateX(0); opacity: 0; } 8% { opacity: 1; } 88% { opacity: 1; }
-  100% { transform: translateX(var(--plot-w, 600px)); opacity: 0; } }
 @keyframes endpoint-in { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: scale(1); } }
 @keyframes endpoint-pulse { 0% { stroke-width: 0; stroke-opacity: .7; } 100% { stroke-width: 18; stroke-opacity: 0; } }
-.chart svg.anim .plot { animation: plot-reveal 1.3s cubic-bezier(.45, .05, .25, 1) both; }
-.chart .scan { opacity: 0; pointer-events: none; }
-.chart .scan line { stroke: #0891b2; stroke-width: 2; filter: drop-shadow(0 0 4px var(--cyan)) drop-shadow(0 0 12px var(--cyan)); }
-.chart svg.anim .scan { animation: scan 1.3s cubic-bezier(.45, .05, .25, 1) both; }
+/* Solid lines are drawn by a shooting star (app.js shoot()); areas and dashed lines sweep in alongside it. */
+.chart svg.anim .plot > :not(.glow) { animation: plot-reveal 1.5s cubic-bezier(.65, 0, .35, 1) both; }
+.chart svg.anim .star-line { stroke-dasharray: 0 100000; }
+.chart .comet { pointer-events: none; }
+.chart .comet-tail { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.chart .comet-tail:first-child { stroke-opacity: .22; filter: blur(2px); }
+.chart .comet-tail:nth-child(2) { stroke-opacity: .55; }
+.chart .comet-halo { fill: currentColor; opacity: .3; filter: blur(5px); }
+.chart .comet-head { fill: #fff; filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 9px currentColor) drop-shadow(0 0 18px currentColor); }
+.chart .comet-spark { fill: #fff; transform-box: fill-box; transform-origin: center; filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor); pointer-events: none;
+  animation: comet-spark .9s ease-out forwards; }
+@keyframes comet-spark { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.3); } }
+.chart .comet-burst { fill: none; stroke: currentColor; stroke-width: 2; transform-box: fill-box; transform-origin: center;
+  animation: comet-burst .9s cubic-bezier(.2, .8, .2, 1) forwards; pointer-events: none; }
+@keyframes comet-burst { from { transform: scale(1); opacity: .9; stroke-width: 3; } to { transform: scale(7); opacity: 0; stroke-width: .4; } }
 .chart .endpoint { stroke: currentColor; transform-box: fill-box; transform-origin: center;
   animation: endpoint-pulse 2.2s ease-out infinite; filter: drop-shadow(0 0 6px currentColor); }
-.chart svg.anim .endpoint { animation: endpoint-in .4s 1.2s cubic-bezier(.3, 1.6, .5, 1) both, endpoint-pulse 2.2s 1.6s ease-out infinite; }
-.chart svg.wait .plot, .chart svg.wait .scan, .chart svg.wait .endpoint { animation-play-state: paused; }
+.chart svg.anim .endpoint { animation: endpoint-in .4s 1.4s cubic-bezier(.3, 1.6, .5, 1) both, endpoint-pulse 2.2s 1.8s ease-out infinite; }
+.chart svg.wait .plot > *, .chart svg.wait .endpoint { animation-play-state: paused; }
 .chart .tip { animation: tip-in .15s ease-out; }
 @keyframes tip-in { from { opacity: 0; transform: translateY(4px); } }
 
@@ -456,7 +465,7 @@ main > p, main > ul { max-width: 720px; color: #424245; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .01ms !important; scroll-behavior: auto !important; }
-  .chart .scan { display: none; }
+  .chart .comet { display: none; }
 }
 /* Best-funds pages */
 .top3 { margin: 0; padding-left: 1.3em; font-size: 1.08rem; }

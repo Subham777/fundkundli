@@ -181,6 +181,44 @@
   };
 
   /** series: [{label, color, points: [[day, value], ...]}]; fmt formats y values for ticks/tooltip. */
+  /** Run the shooting-star draw: each line is drawn by its comet, which fades out and bursts at the end. */
+  function shoot(root, lines, comets, dur = 1500) {
+    const ease = (t) => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+    const L = new Map(lines.map((p) => [p, p.getTotalLength()]));
+    for (const p of lines) { const l = L.get(p); p.style.strokeDasharray = `${l} ${l}`; p.style.strokeDashoffset = l; }
+    for (const c of comets) for (const [t, len] of c.tails) t.style.strokeDasharray = `${len} ${L.get(c.p) * 2 + len}`;
+    const t0 = performance.now();
+    const step = (now) => {
+      if (!root.isConnected) return;                 // redrawn (new range, resize) before the star landed
+      const k = Math.min(1, (now - t0) / dur), e = ease(k);
+      for (const p of lines) p.style.strokeDashoffset = L.get(p) * (1 - e);
+      for (const c of comets) {
+        const pos = L.get(c.p) * e, pt = c.p.getPointAtLength(pos);
+        for (const el of [c.head, c.halo]) { el.setAttribute("cx", pt.x.toFixed(1)); el.setAttribute("cy", pt.y.toFixed(1)); }
+        for (const [t, len] of c.tails) t.style.strokeDashoffset = len - pos;
+        c.g.style.opacity = k < .9 ? 1 : (1 - k) / .1;
+        // Stardust shed behind the head: tiny sparks that drift off and fade.
+        if (k < .92 && now - (c.lastSpark || 0) > 28) {
+          c.lastSpark = now;
+          const a = Math.random() * Math.PI * 2, d = 6 + Math.random() * 14;
+          const spark = svg("circle", { cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: (.8 + Math.random() * 1.6).toFixed(1), class: "comet-spark",
+            style: `${c.g.getAttribute("style")};--dx:${(Math.cos(a) * d).toFixed(1)}px;--dy:${(Math.sin(a) * d + 6).toFixed(1)}px` });
+          root.append(spark);
+          spark.addEventListener("animationend", () => spark.remove());
+        }
+      }
+      if (k < 1) return requestAnimationFrame(step);
+      for (const p of lines) { p.style.strokeDasharray = p.style.strokeDashoffset = ""; p.classList.remove("star-line"); }
+      for (const c of comets) {
+        const end = c.p.getPointAtLength(L.get(c.p));
+        const burst = svg("circle", { cx: end.x.toFixed(1), cy: end.y.toFixed(1), r: 5, class: "comet-burst", style: c.g.getAttribute("style") });
+        c.g.replaceWith(burst);
+        burst.addEventListener("animationend", () => burst.remove());
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
   function lineChart(container, series, { fmt = (v) => v.toFixed(2), tipFmt = fmt, quiet = false } = {}) {
     container.replaceChildren();
     const pts = series.flatMap((s) => s.points);
@@ -237,16 +275,21 @@
     const now = performance.now();
     if (!REDUCE && !quiet && now - (container._drawnAt || -1e9) > 600) {
       root.classList.add("anim", "wait");
-      root.style.setProperty("--plot-w", `${W - pad.l - pad.r}px`);
-      // Scan head: a bright line with a fading comet trail behind it.
-      const tid = "t" + Math.random().toString(36).slice(2, 8), trail = svg("linearGradient", { id: tid, x1: 0, x2: 1, y1: 0, y2: 0 });
-      trail.append(svg("stop", { offset: "0", style: "stop-color:#0891b2;stop-opacity:0" }), svg("stop", { offset: "1", style: "stop-color:#0891b2;stop-opacity:.28" }));
-      const tdefs = svg("defs"); tdefs.append(trail);
-      const scan = svg("g", { class: "scan" });
-      scan.append(svg("rect", { x: pad.l - 90, y: pad.t, width: 90, height: H - pad.t - pad.b, style: `fill:url(#${tid})` }),
-        svg("line", { x1: pad.l, x2: pad.l, y1: pad.t, y2: H - pad.b }));
-      root.append(tdefs, scan);
-      whenVisible(root, () => root.classList.remove("wait"));
+      // Shooting star: a comet flies along each solid line, drawing it, then bursts on the latest value.
+      const lines = $$("path.glow", plot);
+      lines.forEach((p) => p.classList.add("star-line"));
+      const comets = lines.slice(0, 3).map((p) => {
+        const g = svg("g", { class: "comet", style: `color:${p.style.stroke}` });
+        const tails = [[230, 9, ""], [110, 4.6, ""], [40, 2.6, "#fff"]].map(([len, w, col]) => {
+          const t = svg("path", { d: p.getAttribute("d"), class: "comet-tail", style: `stroke-width:${w}px${col ? `;stroke:${col}` : ""}` });
+          g.append(t); return [t, len];
+        });
+        const halo = svg("circle", { r: 15, class: "comet-halo" }), head = svg("circle", { r: 4.4, class: "comet-head" });
+        g.append(halo, head);
+        return { p, g, tails, halo, head };
+      });
+      root.append(...comets.map((c) => c.g));
+      whenVisible(root, () => { root.classList.remove("wait"); shoot(root, lines, comets); });
     }
     container._drawnAt = now;
     for (const s of series) s.xs = Int32Array.from(s.points, (p) => p[0]);
