@@ -930,6 +930,31 @@
       el.classList.add("reveal"); io.observe(el);
     }
 
+    // Headings rise into place word by word, each word swinging up from below its baseline.
+    // Styled pieces (a gradient word, an icon) move as one unit.
+    const heads = $$("main h1, main h2").filter((el) => !el.closest(".hero-center, .gx-stage, .chat, .js-chart")
+      && !el.querySelector("a, button, input, .w") && el.textContent.trim().split(/\s+/).length <= 14);
+    for (const el of heads) {
+      const units = [];
+      for (const n of [...el.childNodes]) {
+        if (n.nodeType === 3) units.push(...n.textContent.split(/(\s+)/).filter(Boolean));
+        else if (n.nodeType === 1) units.push(n);
+      }
+      let i = 0;
+      el.replaceChildren(...units.map((u) => typeof u === "string" && !u.trim() ? " "
+        : h("span", { class: "w" }, h("span", { style: `--i:${i++}` }, u))));
+      el.classList.toggle("reveal", false);
+      el.classList.add("words");
+      whenVisible(el, () => el.classList.add("words-in"));
+    }
+
+    // Bars grow from zero the first time they scroll into view.
+    for (const bar of $$(".alloc-bar i, .mini-bar i, .qbar")) {
+      bar.classList.add("grow");
+      // Watch the track: a bar squeezed to zero width never counts as visible.
+      whenVisible(bar.parentElement, () => requestAnimationFrame(() => bar.classList.add("grown")));
+    }
+
     // Headline numbers count up the first time they appear.
     for (const el of $$(".kpi-value, .banner-big, .stat-big")) {
       const to = el.textContent.trim();
@@ -950,6 +975,27 @@
           card.style.setProperty("--my", `${last.clientY - r.top}px`);
         });
       }, { passive: true });
+    }
+
+    // Page headers: the colour field behind the title drifts with the pointer, a little depth without a 3D engine.
+    if (matchMedia("(hover: hover)").matches) {
+      for (const head of $$(".page-head:not(:has(.search)), .fund-hero")) {
+        head.addEventListener("pointermove", (e) => {
+          const r = head.getBoundingClientRect();
+          head.style.setProperty("--px", ((e.clientX - r.left) / r.width - .5).toFixed(3));
+          head.style.setProperty("--py", ((e.clientY - r.top) / r.height - .5).toFixed(3));
+        }, { passive: true });
+        head.addEventListener("pointerleave", () => { head.style.setProperty("--px", 0); head.style.setProperty("--py", 0); });
+      }
+      // Main call-to-action buttons lean toward the pointer.
+      for (const btn of $$(".btn-grad")) {
+        btn.addEventListener("pointermove", (e) => {
+          const r = btn.getBoundingClientRect();
+          const dx = (e.clientX - r.left - r.width / 2) / r.width, dy = (e.clientY - r.top - r.height / 2) / r.height;
+          btn.style.transform = `translate(${(dx * 8).toFixed(1)}px, ${(dy * 6).toFixed(1)}px) perspective(400px) rotateY(${(dx * 10).toFixed(1)}deg) rotateX(${(-dy * 10).toFixed(1)}deg)`;
+        }, { passive: true });
+        btn.addEventListener("pointerleave", () => { btn.style.transform = ""; });
+      }
     }
 
     // Ripple from the press point on buttons, chips and range toggles.
