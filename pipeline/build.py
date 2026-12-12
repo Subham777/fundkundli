@@ -1407,6 +1407,8 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
 {self.galaxy()}
 {pulse}
 <section class="stats-row stats-wide">{stats_html}</section>
+<section class="statement"><p class="js-scrub">{n_funds:,} funds. Every daily NAV since January 2013. Cleaned, checked
+and rebuilt every night, with every check <a href="{self.url('data-quality/')}">published</a>.</p></section>
 {self.real_result(hero_card)}
 {tools}
 {self.skyline(categories)}

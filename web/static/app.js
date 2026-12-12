@@ -967,10 +967,42 @@
       setTimeout(done, 1600);
     }), { rootMargin: "0px 0px -6% 0px" });
     const order = new Map();
-    for (const el of targets) {
+    // Cards in a grid fan in: left-hand ones swing in from the left, right-hand ones from the right.
+    const side = targets.map((el) => {
+      const r = el.getBoundingClientRect(), p = el.parentNode.getBoundingClientRect?.();
+      if (!p || r.width > p.width * .7) return 0;
+      const s = (r.left + r.width / 2 - (p.left + p.width / 2)) / (p.width / 2);
+      return Math.abs(s) < .2 ? 0 : Math.max(-1, Math.min(1, s));
+    });
+    targets.forEach((el, i) => {
       const n = order.get(el.parentNode) ?? 0; order.set(el.parentNode, n + 1);
       el.style.setProperty("--d", `${Math.min(n, 6) * 70}ms`);
+      if (side[i]) el.style.setProperty("--sx", side[i].toFixed(2));
       el.classList.add("reveal"); io.observe(el);
+    });
+
+    // Statement paragraphs light up word by word as they scroll through the screen.
+    for (const p of $$(".js-scrub")) {
+      const words = [];
+      const split = (node) => {
+        for (const n of [...node.childNodes]) {
+          if (n.nodeType === 1) { split(n); continue; }
+          const parts = n.textContent.split(/(\s+)/);
+          n.replaceWith(...parts.map((w) => /^\s*$/.test(w) ? w : (words.push(h("span", { class: "sw" }, w)), words[words.length - 1])));
+        }
+      };
+      split(p);
+      p.classList.add("scrubbing");
+      let raf = 0;
+      const update = () => {
+        raf = 0;
+        const r = p.getBoundingClientRect(), vh = innerHeight;
+        const k = Math.max(0, Math.min(1, (vh * .85 - r.top) / (vh * .85 - vh * .35 + r.height * .4)));
+        const lit = Math.round(k * words.length);
+        words.forEach((w, i) => w.classList.toggle("lit", i < lit));
+      };
+      addEventListener("scroll", () => { raf ||= requestAnimationFrame(update); }, { passive: true });
+      update();
     }
 
     // Headings rise into place word by word, each word swinging up from below its baseline.

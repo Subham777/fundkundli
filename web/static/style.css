@@ -352,7 +352,8 @@ main > p, main > ul { max-width: 720px; color: #424245; }
    they land, so hover effects work as usual afterwards. */
 .motion .reveal { transform-origin: 50% 100%; transition: opacity .8s cubic-bezier(.2, .7, .2, 1), transform 1s cubic-bezier(.16, .84, .24, 1);
   transition-delay: var(--d, 0ms); }
-.motion .reveal:not(.in) { opacity: 0; transform: perspective(1100px) translate3d(0, 44px, -60px) rotateX(16deg); }
+.motion .reveal:not(.in) { opacity: 0; transform: perspective(1100px) translate3d(calc(var(--sx, 0) * 56px), 44px, -60px)
+  rotateX(16deg) rotateY(calc(var(--sx, 0) * -22deg)); }
 
 /* Cursor spotlight: a soft glow inside the card plus a lit edge that tracks the pointer. */
 .kpi, .stat, .preset { position: relative; }
@@ -919,6 +920,17 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
 /* Main buttons lean toward the pointer (app.js sets the transform). */
 .btn-grad { transition: transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .2s; }
 
+/* Homepage statement: big type that lights up word by word as it scrolls through (app.js). */
+.statement { margin: 110px auto 40px; max-width: 980px; text-align: center; }
+.statement p { font-size: clamp(1.7rem, 4.2vw, 3.1rem); font-weight: 700; line-height: 1.18; letter-spacing: -.025em; margin: 0;
+  text-wrap: balance; color: var(--text); }
+.statement a { color: inherit; text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .12em; }
+.scrubbing .sw { color: rgb(29 29 31 / .14); transition: color .35s ease; }
+.scrubbing .sw.lit { color: var(--text); }
+.scrubbing a { text-decoration: none; }
+.scrubbing a .sw { text-decoration: underline; text-decoration-thickness: .06em; text-underline-offset: .12em; }
+.scrubbing a .sw.lit { color: #6366f1; }
+
 /* Cards that lean toward the pointer get a little depth while they do */
 .tilting { box-shadow: 0 30px 60px -30px rgb(8 145 178 / .28), 0 1px 0 rgb(0 0 0 / .05) inset; }
 
@@ -929,8 +941,8 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
   @keyframes kundli-stand { from { opacity: .15; transform: perspective(900px) rotateX(62deg) scale(.82); }
     to { opacity: 1; transform: perspective(900px) rotateX(0) scale(1); } }
 
-  /* Ranking rows swing up into place. */
-  .motion .rank tbody tr { transform-origin: 50% 0; animation: row-swing linear both; animation-timeline: view();
+  /* Table rows swing up into place. */
+  .motion main table tbody tr { transform-origin: 50% 0; animation: row-swing linear both; animation-timeline: view();
     animation-range: entry 0% entry 100%; }
   @keyframes row-swing { from { opacity: 0; transform: perspective(900px) translateY(22px) rotateX(-38deg); } }
 
@@ -938,6 +950,18 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
   .motion :is(.page-head:not(:has(.search)), .hero-3d) { transform-origin: 50% 0; animation: tilt-away linear both;
     animation-timeline: view(); animation-range: exit 0% exit 100%; }
   @keyframes tilt-away { to { opacity: .1; transform: perspective(1100px) translateZ(-90px) rotateX(24deg); } }
+
+  /* Homepage hero: sinks back, blurs and fades into the fund universe as you scroll past it. */
+  .motion .hero-center { transform-origin: 50% 30%; animation: hero-exit linear both; animation-timeline: view();
+    animation-range: exit 5% exit 100%; }
+  @keyframes hero-exit { to { opacity: 0; filter: blur(8px); transform: perspective(1200px) translate3d(0, -40px, -220px) rotateX(10deg); } }
+
+  /* Section headings: a gradient rule draws out beneath them as they scroll in. */
+  .motion .section-head { position: relative; }
+  .motion .section-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 2px; border-radius: 2px;
+    background: linear-gradient(90deg, #0891b2, #6366f1 45%, rgb(168 85 247 / 0)); transform-origin: 0 50%;
+    animation: rule-draw linear both; animation-timeline: view(); animation-range: entry 30% cover 40%; }
+  @keyframes rule-draw { from { transform: scaleX(0); opacity: 0; } to { transform: scaleX(1); opacity: .7; } }
 }
 
 @supports (animation-timeline: scroll()) {
