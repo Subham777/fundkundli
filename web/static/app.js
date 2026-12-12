@@ -1092,6 +1092,27 @@
     }
   }
 
+  // "decoded." starts as scrambled letters that settle left to right, like a cipher being cracked.
+  function initDecode(el) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const final = el.textContent, glyphs = "abcdefghknopqsuvxyz";
+    el.style.width = el.getBoundingClientRect().width + "px";        // scrambled letters must not shift the line
+    const start = performance.now() + 150, per = 90, spin = 380;
+    const tick = (now) => {
+      const t = now - start;
+      let done = true, out = "";
+      for (let i = 0; i < final.length; i++) {
+        const settle = spin + i * per;
+        if (t >= settle || final[i] === ".") out += final[i];
+        else { done = false; out += glyphs[(Math.random() * glyphs.length) | 0]; }
+      }
+      el.textContent = out;
+      if (done) { el.style.width = ""; return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
   // ------------------------------------------------------------------ boot
   // Shared with page scripts loaded after this one (portfolio.js).
   window.FK = { PAGE, BASE, DAY, $, $$, h, inr, pct, shortInr, fmtDay, isoToDay, dayToIso, loadFunds, loadNav, initSearch, xirr,
@@ -1100,6 +1121,7 @@
   $$(".js-tilt3d").forEach(initTilt3d);
   $$(".js-sky").forEach(initSky);
   $$(".js-galaxy").forEach(initGalaxy);
+  $$(".js-decode").forEach(initDecode);
   initCardTilt();
   if (PAGE.agent) initChat();
   const guard = (fn) => (el) => fn(el).catch((e) => { el.replaceChildren(h("p", { class: "muted" }, "Could not load data: " + e.message)); console.error(e); });
