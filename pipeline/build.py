@@ -1391,7 +1391,7 @@ cheapest funds. Fund size is the scheme's average AUM over {esc(self.aum_period 
         body = f"""
 <section class="hero hero-center">
   <div class="eyebrow live"><span class="dot"></span>Live · NAVs updated {self.as_of:%d %b %Y}</div>
-  <h1>Every Indian mutual&nbsp;fund, <span class="grad">decoded.</span></h1>
+  <h1>Every Indian mutual&nbsp;fund,<br> <span class="grad">decoded.</span></h1>
   <p class="lead">Compare returns, costs and SIP growth for all&nbsp;{n_funds:,}&nbsp;funds, then check your own portfolio and
   capital gains.</p>
   <ul class="hero-trust">

@@ -122,7 +122,7 @@ a.card:hover { transform: translateY(-3px); box-shadow: var(--shadow-lift); }
 
 /* ---------------------------------------------------------- home */
 .hero { padding: 64px 0 20px; }
-.hero h1 { font-size: clamp(2.3rem, 7vw, 4.4rem); line-height: 1.02; letter-spacing: -.045em; margin: .45em 0 .35em; }
+.hero h1 { font-size: clamp(2.3rem, 7vw, 4.4rem); line-height: 1.04; letter-spacing: -.03em; margin: .45em 0 .35em; }
 .search { position: relative; z-index: 30; max-width: 700px; margin-top: 26px; }
 .search-icon { position: absolute; left: 18px; top: 50%; translate: 0 -50%; width: 20px; height: 20px; fill: none;
   stroke: var(--muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; z-index: 2; }
@@ -948,7 +948,7 @@ html, body { overflow-x: clip; }   /* the hero's chart may reach past the page e
 /* ================================================================== home, Apple-style
    A centred hero, then the 3D fund universe across the full width, pinned while its captions scroll past. */
 .hero-center { text-align: center; padding: 72px 0 8px; display: flex; flex-direction: column; align-items: center; }
-.hero-center h1 { font-size: clamp(2.8rem, 8.4vw, 5.6rem); line-height: .98; letter-spacing: -.05em; font-weight: 750; margin: .35em 0 .3em; max-width: 14ch; }
+.hero-center h1 { font-size: clamp(2.5rem, 6.2vw, 5rem); line-height: 1.02; letter-spacing: -.028em; font-weight: 700; margin: .35em auto .3em; text-wrap: balance; }
 .hero-center .lead { font-size: clamp(1.05rem, 1.6vw, 1.3rem); margin: 0 auto; max-width: 640px; text-wrap: balance; }
 .hero-trust { list-style: none; padding: 0; margin: 18px auto 0; display: flex; flex-wrap: wrap; justify-content: center;
   gap: 8px 22px; font-size: .92rem; color: var(--muted); }
