@@ -8,6 +8,11 @@ on:
     # A second try: GitHub has been starting the nightly build hours late. The first run refuses an issue without
     # Friday's NAVs; this one sends it if the first didn't (a week is never sent twice).
     - cron: "30 6 * * 6"   # Saturday 12:00 IST
+  # The main trigger: GitHub starts scheduled runs hours late (or not at all), so send as soon as the weekend's
+  # Daily update has deployed. The crons above stay as a backup; a week is never sent twice.
+  workflow_run:
+    workflows: ["Daily update"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       test_to:
@@ -24,8 +29,10 @@ concurrency:
 
 jobs:
   send:
+    # After a Daily update only when it succeeded. Pushes run that workflow too: the step below sends only at weekends.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 370   # a Daily update that ends overnight waits for the morning (below)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,8 +47,19 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           TEST_TO: ${{ inputs.test_to }}
           DRY_RUN: ${{ inputs.dry_run }}
+          EVENT: ${{ github.event_name }}
         run: |
+          if [ "$EVENT" = "workflow_run" ] && [ "$(TZ=Asia/Kolkata date +%u)" -lt 6 ]; then
+            echo "Weekday Daily update (IST): the newsletter goes out at the weekend. Nothing sent."; exit 0
+          fi
+          if [ "$EVENT" = "workflow_run" ]; then
+            # Not in the middle of the night: hold until 07:00 IST (at most 6 hours: GitHub's job limit).
+            wait=$(( $(TZ=Asia/Kolkata date -d "today 07:00" +%s) - $(date +%s) ))
+            [ "$wait" -gt 21000 ] && wait=21000
+            if [ "$wait" -gt 0 ]; then echo "Waiting $((wait / 60)) min for 07:00 IST"; sleep "$wait"; fi
+          fi
           if [ -z "$BREVO_API_KEY" ] && [ "$DRY_RUN" != "true" ]; then
             echo "BREVO_API_KEY is not set: newsletter not configured yet, nothing sent."; exit 0
           fi
-          python -m pipeline.send_newsletter --site "$SITE_URL" ${TEST_TO:+--test-to "$TEST_TO"} $([ "$DRY_RUN" = "true" ] && echo --dry-run)
+          python -m pipeline.send_newsletter --site "$SITE_URL" ${TEST_TO:+--test-to "$TEST_TO"} $([ "$DRY_RUN" = "true" ] && echo --dry-run) \
+            $([ "$EVENT" = "workflow_run" ] && echo --skip-early)

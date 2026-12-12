@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--site", required=True, help="site origin, e.g. https://fundkundli.in")
     p.add_argument("--test-to", help="send only a test to this address (the list gets nothing)")
     p.add_argument("--dry-run", action="store_true", help="print what would be sent and stop")
+    p.add_argument("--skip-early", action="store_true",
+                   help="exit quietly (not as an error) when Friday's NAVs are not in yet: a later run will send")
     args = p.parse_args(argv)
 
     base = args.site.rstrip("/") + "/newsletter/latest/"
@@ -68,6 +70,9 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"the latest issue is {age} days old: has the nightly build stopped? Not sending stale data.")
     friday = last_friday(dt.date.today())
     if as_of < friday and not args.test_to:
+        if args.skip_early:
+            print(f"NAVs to {as_of}, before Friday {friday}: not sending yet; a later run will.")
+            return
         sys.exit(f"the latest issue has NAVs to {as_of}, before Friday {friday}: tonight's build hasn't finished. "
                  "Not sending a week without its Friday; the later scheduled run will try again.")
     if args.dry_run:

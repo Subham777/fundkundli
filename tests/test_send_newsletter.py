@@ -48,3 +48,4 @@ def test_refuses_a_week_without_its_friday(monkeypatch):
         assert "before Friday 2026-12-04" in str(e.code)
     else:
         raise AssertionError("should have refused")
+    sn.main(["--site", "https://fundkundli.in", "--skip-early"])   # after a Daily update: a quiet skip, not a failure
