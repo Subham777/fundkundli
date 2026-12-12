@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import datetime as dt
+import gzip
 import hashlib
 import html
 import json
@@ -376,6 +377,8 @@ class Renderer:
 
     def page(self, path: str, title: str, description: str, body: str, page_type: str, extra: dict | None = None) -> str:
         canonical = f'<link rel="canonical" href="{esc(self.site_url + self.url(path))}">' if self.site_url else ""
+        if page_type == "404":  # served with status 200 at /404.html: keep it out of search results
+            canonical = '<meta name="robots" content="noindex">'
         data = {"base": self.base, "page": page_type, "asOf": self.as_of.isoformat(), **(extra or {})}
         if self.agent_url:
             data["agent"] = self.agent_url
@@ -459,7 +462,9 @@ GitHub's privacy statement</a>.</p>
 investments.</p>
 <h2>Contact</h2>
 <p>Questions about this policy: <a href="mailto:{CONTACT_EMAIL}">{CONTACT_EMAIL}</a>.</p>"""
-        return self.page("privacy/", f"Privacy policy | {SITE_NAME}", f"How {SITE_NAME} handles your data.", body, "privacy")
+        return self.page("privacy/", f"Privacy policy | {SITE_NAME}",
+                         (f"How {SITE_NAME} handles your data: your portfolio stays in your browser, "
+                          "what cookies ads use and how to opt out."), body, "privacy")
 
     def subscribe_form(self, where: str) -> str:
         """Email sign-up posting to the Brevo form (double opt-in: Brevo emails a confirmation link)."""
@@ -564,7 +569,9 @@ adviser. Past returns do not predict future returns. Talk to a registered advise
 </div>
 <p class="text-muted mt-4">We read every message. We can't give personal investment
 advice: for that, talk to a SEBI-registered adviser.</p>"""
-        return self.page("contact/", f"Contact {SITE_NAME}", f"How to reach {SITE_NAME}: email {CONTACT_EMAIL}.",
+        return self.page("contact/", f"Contact {SITE_NAME}",
+                         (f"How to reach {SITE_NAME}: email {CONTACT_EMAIL} to report a data error, suggest a feature "
+                         "or ask about the site."),
                          body, "contact")
 
     @staticmethod
@@ -2227,7 +2234,8 @@ end from {first:%b %Y} to {last:%b %Y}, the yearly return over the {ROLL_YEARS} 
   <input class="form-control form-control-lg" type="search" placeholder="Add a fund" aria-label="Add a fund" autocomplete="off"><ul class="results" role="listbox"></ul></div>
 <div class="js-compare"></div>""" + popular
         return self.page("compare/", f"Compare mutual funds | {SITE_NAME}",
-                         "Compare returns and SIP results of Indian mutual funds side by side.", body, "compare")
+                         ("Compare returns, risk, costs and SIP results of Indian mutual funds side by side, "
+                          "direct plans and regular plans."), body, "compare")
 
 
 def isin_map(schemes: list[amfi.Scheme], funds: dict[int, Fund]) -> dict[str, list[int]]:
@@ -2284,6 +2292,11 @@ def build(base: str, site_url: str | None, adsense: str | None = None, agent_url
           newsletter_form: str | None = None) -> None:
     t0 = time.time()
     schemes = amfi.parse_latest((RAW_DIR / "NAVAll.txt").read_text(encoding="utf-8"))
+    chunks = sorted(HISTORY_DIR.glob("*.txt.gz"))
+    if chunks:  # the newest history chunk's full names expose unclaimed, IDCW and retail plans NAVAll hides
+        with gzip.open(chunks[-1], "rt", encoding="utf-8", errors="replace") as fh:
+            fixed = amfi.apply_history_names(schemes, amfi.parse_history_names(fh.read()))
+        print(f"history names: {fixed} schemes corrected from {chunks[-1].name}")
     dropped: Counter = Counter()
     funds = select_universe(schemes, dropped)
     # The latest day that has arrived; liquid funds' advance weekend NAVs don't move it forward.

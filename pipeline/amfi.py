@@ -210,4 +210,72 @@ def pair_key(s: Scheme) -> tuple[str, str, str]:
 
 
 def is_special_class(s: Scheme) -> bool:
-    return bool(SPECIAL_CLASS.search(s.name) or SPECIAL_CLASS.search(s.option_label))
+    full = s.extra.get("full_name", "")
+    if s.extra.get("retail_only"):
+        full = _RETAIL.sub("", full)
+    return bool(SPECIAL_CLASS.search(s.name) or SPECIAL_CLASS.search(s.option_label)
+                or SPECIAL_CLASS.search(full) or s.extra.get("legacy"))
+
+
+# ---------------------------------------------------------------- full names from the history report
+# NAVAll.txt often gives only the bare scheme name ("Motilal Oswal Liquid Fund") with blank plan and option
+# columns, so an unclaimed-redemption plan, an IDCW plan or a legacy retail plan looks like an ordinary growth
+# plan. The NAV history report's "NAV Name" column keeps the full name ("... - Unclaimed Redemption - Greater
+# than 3 years"), which settles it. Display names stay NAVAll's: they carry renames the history name may lag.
+_HIST_INCOME = re.compile(r"idcw|dividend(?!\s+yield)|payout|re-?invest|income distribution", re.IGNORECASE)
+_LOCK_IN = re.compile(r"\b(no\s+)?lock[\s-]*in\b", re.IGNORECASE)
+# Closed legacy share classes that only the full name reveals: provident-fund options and "Plan B"/"Plan C".
+_RETAIL = re.compile(r"\bretail\b", re.IGNORECASE)
+_LEGACY = re.compile(r"\bPF\b|\bplan\s+[b-d]\b", re.IGNORECASE)
+
+
+def parse_history_names(text: str) -> dict[int, tuple[str, str, str]]:
+    """code -> (NAV Name, plan column, option column), the last row of each code winning."""
+    names: dict[int, tuple[str, str, str]] = {}
+    for line in text.splitlines():
+        parts = line.split(";")
+        if len(parts) == 8 and parts[0].strip().isdigit():
+            names[int(parts[0])] = (clean(parts[1]), clean(parts[2]), clean(parts[3]))
+    return names
+
+
+def apply_history_names(schemes: list[Scheme], names: dict[int, tuple[str, str, str]]) -> int:
+    """Correct schemes whose NAVAll row hides what the full history name tells. Returns how many changed."""
+    changed = 0
+    for s in schemes:
+        if s.code not in names:
+            continue
+        full, plan_col, option_col = names[s.code]
+        before = (s.option, s.plan, s.name)
+        s.extra["full_name"] = full
+        if s.option == "growth" and _HIST_INCOME.search(full) and not _GROWTH_WORD.search(full):
+            s.option = "income"
+        if s.plan is None:
+            s.plan = infer_plan(plan_col, option_col, full)
+        lock = _LOCK_IN.search(full)
+        if lock and not _LOCK_IN.search(s.name):
+            s.name = f"{s.name} ({'No Lock-in' if lock.group(1) else 'Lock-in'})"
+        if _LEGACY.search(full):
+            s.extra["legacy"] = True
+        changed += before != (s.option, s.plan, s.name) or bool(SPECIAL_CLASS.search(full)) or "legacy" in s.extra
+    # "Retail" in a full name marks a closed legacy plan only when the scheme has other plans: some schemes (ABSL
+    # Global Excellence FoF) carry it in every live plan's name.
+    others = {(s.amc, s.name) for s in schemes
+              if "full_name" in s.extra and s.option == "growth" and not _RETAIL.search(s.extra["full_name"])}
+    for s in schemes:
+        if _RETAIL.search(s.extra.get("full_name", "")) and (s.amc, s.name) not in others:
+            s.extra["retail_only"] = True
+    # A pre-2013 plan sits beside the current one under the same name, plan and option, its full name lacking the
+    # plan word ("Invesco India Liquid Fund - Growth" next to "... - Regular - Growth"). Keep the labelled one.
+    groups: dict[tuple, list[Scheme]] = {}
+    for s in schemes:
+        if "full_name" in s.extra and s.option == "growth":
+            groups.setdefault((s.amc, s.name, s.plan, s.structure), []).append(s)
+    for members in groups.values():
+        labelled = [s for s in members if infer_plan("", "", s.extra["full_name"])]
+        if labelled and len(labelled) < len(members):
+            for s in members:
+                if s not in labelled and not s.extra.get("legacy"):
+                    s.extra["legacy"] = True
+                    changed += 1
+    return changed

@@ -99,3 +99,48 @@ def test_discontinued_plan_left_out():
     funds = select_universe(amfi.parse_latest(text))
     assert sorted(funds) == [1001, 1002, 2001]
     assert pair_plans(funds) == 1 and funds[1002].pair == 1001
+
+
+def test_history_names_expose_hidden_plans():
+    # NAVAll.txt gives only the bare name for these; the history report's full NAV Name tells the truth.
+    daily = SAMPLE + (
+        "Open Ended Schemes(Debt Scheme - Liquid Fund)\r\nMotilal Oswal Mutual Fund\r\n"
+        "4001;-;-;Motilal Oswal Liquid Fund;;;10.0;03-Dec-2026\r\n"
+        "4002;INF000D02;INF000D03;HDFC Gilt Fund;Regular Plan;Growth Option;12.1;03-Dec-2026\r\n"
+        "4003;INF000D04;-;PGIM India Arbitrage Fund;;;21.4;03-Dec-2026\r\n"
+        "4004;INF000D05;-;Axis Children's Fund;Direct Plan;Growth Option;31.6;03-Dec-2026\r\n"
+        "4005;INF000D06;-;ICICI Dividend Yield Equity Fund;Direct Plan;Growth;50.0;03-Dec-2026\r\n")
+    history = (
+        "Scheme Code;NAV Name;Plan;Option;ISIN Div Payout/ISIN Growth;ISIN Div Reinvestment;Net Asset Value;Date\n"
+        "4001;Motilal Oswal Liquid Fund - Unclaimed Redemption - Greater than 3 years;;;;;10.0;02-Dec-2026\n"
+        "4002;HDFC Gilt Fund - IDCW Plan;Regular Plan;Growth Option;INF000D02;INF000D03;12.0;02-Dec-2026\n"
+        "4003;PGIM India Arbitrage Fund - Direct Plan - Growth;;;INF000D04;;21.3;02-Dec-2026\n"
+        "4004;Axis Children's Fund - Lock in - Direct Growth;Direct Plan;Growth Option;INF000D05;;31.5;02-Dec-2026\n"
+        "4005;ICICI Dividend Yield Equity Fund - Direct Plan - Growth;Direct Plan;Growth;INF000D06;;49.9;02-Dec-2026\n")
+    schemes = amfi.parse_latest(daily)
+    assert amfi.apply_history_names(schemes, amfi.parse_history_names(history)) == 4
+    funds = select_universe(schemes)
+    assert 4001 not in funds and 4002 not in funds              # unclaimed and IDCW plans left out
+    assert funds[4003].s.plan == "Direct"
+    assert funds[4004].s.name == "Axis Children's Fund (Lock-in)"
+    assert funds[4005].s.option == "growth"                     # "Dividend Yield" is a strategy, not a payout
+
+
+def test_history_names_hide_legacy_plans():
+    daily = ("Open Ended Schemes(Debt Scheme - Liquid Fund)\r\nInvesco Mutual Fund\r\n"
+             "5001;INF000E01;-;Invesco India Liquid Fund;Regular Plan;Growth;3917.7;03-Dec-2026\r\n"
+             "5002;INF000E02;-;Invesco India Liquid Fund;Regular Plan;Growth;3444.8;03-Dec-2026\r\n"
+             "5003;INF000E03;-;Invesco India Liquid Fund;Direct Plan;Growth;3500.0;03-Dec-2026\r\n"
+             "5004;INF000E04;-;SBI Gilt Fund;Regular Plan;Growth;60.0;03-Dec-2026\r\n"
+             "5005;INF000E05;-;ABSL Global Excellence FoF;Regular Plan;Growth;30.0;03-Dec-2026\r\n"
+             "5006;INF000E06;-;ABSL Global Excellence FoF;Direct Plan;Growth;32.0;03-Dec-2026\r\n")
+    history = ("5001;Invesco India Liquid Fund - Growth;Regular Plan;Growth;;;3917.0;02-Dec-2026\n"
+               "5002;Invesco India Liquid Fund - Regular - Growth;Regular Plan;Growth;;;3444.0;02-Dec-2026\n"
+               "5003;Invesco India Liquid Fund - Direct Plan - Growth;Direct Plan;Growth;;;3499.0;02-Dec-2026\n"
+               "5004;SBI GILT FUND - GROWTH - PF (Regular) Option;Regular Plan;Growth;;;59.0;02-Dec-2026\n"
+               "5005;ABSL Global Excellence FoF - Retail Plan - Regular Plan - Growth;;;;;29.9;02-Dec-2026\n"
+               "5006;ABSL Global Excellence FoF - Retail Plan - Direct Plan - Growth;;;;;31.9;02-Dec-2026\n")
+    schemes = amfi.parse_latest(daily)
+    amfi.apply_history_names(schemes, amfi.parse_history_names(history))
+    funds = select_universe(schemes)
+    assert sorted(funds) == [5002, 5003, 5005, 5006]     # unlabelled pre-2013 plan and PF option left out
